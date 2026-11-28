@@ -30,7 +30,8 @@ import {
     Copy,
     Paperclip,
     Upload,
-    Trash2
+    Trash2,
+    Download
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -635,9 +636,9 @@ export default function DemoRestaurante() {
             }
         } catch {}
         return {
-            nequi: { numero: '', qr_url: '' },
-            daviplata: { numero: '', qr_url: '' },
-            transferencia: { banco: '', numero_cuenta: '' },
+            nequi: { numero: '3017810256', qr_url: '' },
+            daviplata: { numero: '3017810256', qr_url: '' },
+            transferencia: { banco: 'Bancolombia', numero_cuenta: '3017810256' },
         };
     };
     const loadRestaurantPhone = () => {
@@ -658,6 +659,25 @@ export default function DemoRestaurante() {
     const [couponCodeInput, setCouponCodeInput] = useState('');
     const [appliedCoupon, setAppliedCoupon] = useState(null);
     const [availableCoupons, setAvailableCoupons] = useState([]);
+
+    const handleDownloadQr = async (url, filename = 'codigo-qr-vecos.png') => {
+        try {
+            const res = await fetch(url);
+            const blob = await res.blob();
+            const blobUrl = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(blobUrl);
+            toast.success('¡Código QR descargado en tu dispositivo!');
+        } catch {
+            window.open(url, '_blank');
+            toast.info('Mantén presionado el código QR para guardarlo en tus fotos.');
+        }
+    };
 
     const handleReceiptUpload = (e) => {
         const file = e.target.files?.[0];
@@ -700,8 +720,8 @@ export default function DemoRestaurante() {
         if (isDigital) {
             lines.push(
                 order.comprobante_pago
-                    ? `📎 *Soporte de pago:* Adjuntado en la app (envío captura aquí mismo)`
-                    : `📎 *Soporte de pago:* Pendiente por adjuntar aquí`
+                    ? `📎 *Soporte de pago:* Adjuntado en el pedido (${order.comprobante_nombre || 'comprobante'}). Recuerda verificar el ingreso real en tu cuenta bancaria.`
+                    : `📎 *Soporte de pago:* Pendiente por adjuntar aquí en WhatsApp.`
             );
         }
         lines.push(``, `📋 *DETALLE DEL PEDIDO:*`, itemsLines);
@@ -718,6 +738,8 @@ export default function DemoRestaurante() {
             lines.push(`📝 *Nota:* ${order.notas}`);
         }
         lines.push(`━━━━━━━━━━━━━━━━━━`, `💰 *TOTAL A PAGAR:* ${formatCurrency(order.total || 0)}`);
+        const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://vecosapp-1.onrender.com';
+        lines.push(`🔗 *Ver pedido y soporte:* ${originUrl}/cliente/pedidos`);
         return lines.join('\n');
     };
 
@@ -1902,14 +1924,15 @@ export default function DemoRestaurante() {
                                                 })}
                                             </div>
 
-                                            {/* Tarjeta dinámica con Código QR y datos reales de pago desde Configuración */}
+                                            {/* Tarjeta dinámica con Código QR y datos reales de pago */}
                                             {['nequi', 'daviplata', 'transferencia'].includes(checkoutData.metodo_pago) && (() => {
                                                 const pm = checkoutData.metodo_pago;
                                                 const info = paymentDetails?.[pm] || {};
-                                                const accountNum = pm === 'transferencia' ? info.numero_cuenta : info.numero;
-                                                const bankName = pm === 'transferencia' ? info.banco : (pm === 'nequi' ? 'Nequi' : 'Daviplata');
-                                                const qrUrl = info.qr_url;
-                                                const hasInfo = Boolean(accountNum || qrUrl || info.banco);
+                                                const defaultNumber = restaurantPhone || '3017810256';
+                                                const accountNum = pm === 'transferencia' ? (info.numero_cuenta || defaultNumber) : (info.numero || defaultNumber);
+                                                const bankName = pm === 'transferencia' ? (info.banco || 'Bancolombia') : (pm === 'nequi' ? 'Nequi' : 'Daviplata');
+                                                const defaultQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(accountNum)}`;
+                                                const qrUrl = info.qr_url || defaultQrUrl;
 
                                                 return (
                                                     <div className="p-4 rounded-2xl bg-purple-50/70 border border-purple-200/80 space-y-3">
@@ -1922,58 +1945,60 @@ export default function DemoRestaurante() {
                                                             </span>
                                                         </div>
 
-                                                        {hasInfo ? (
-                                                            <>
-                                                                {qrUrl && (
-                                                                    <div className="flex flex-col items-center gap-1.5 py-2">
-                                                                        <div className="p-2.5 bg-white rounded-2xl border border-purple-100 shadow-sm">
-                                                                            <img
-                                                                                src={qrUrl}
-                                                                                alt={`Código QR ${bankName}`}
-                                                                                className="w-40 h-40 object-contain rounded-xl"
-                                                                            />
-                                                                        </div>
-                                                                        <span className="text-[10px] font-bold text-purple-700">
-                                                                            Escanea este código QR desde tu app
-                                                                        </span>
-                                                                    </div>
-                                                                )}
+                                                        <p className="text-[11px] font-medium text-purple-900/90 leading-relaxed text-center">
+                                                            Escanea o descarga el código QR, o transfiere al número. Luego adjunta aquí tu soporte de pago para enviar tu pedido a cocina.
+                                                        </p>
 
-                                                                {pm === 'transferencia' && info.banco && (
-                                                                    <div className="flex items-center justify-between text-xs font-bold text-gray-700 px-1">
-                                                                        <span className="text-gray-500">Banco:</span>
-                                                                        <span>{info.banco}</span>
-                                                                    </div>
-                                                                )}
+                                                        {/* Código QR + Botón de Descarga */}
+                                                        <div className="flex flex-col items-center gap-2 py-1">
+                                                            <div className="p-2.5 bg-white rounded-2xl border border-purple-100 shadow-sm flex items-center justify-center">
+                                                                <img
+                                                                    src={qrUrl}
+                                                                    alt={`Código QR ${bankName}`}
+                                                                    className="w-36 h-36 sm:w-40 sm:h-40 object-contain rounded-xl"
+                                                                />
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDownloadQr(qrUrl, `qr-${pm}-vecos.png`)}
+                                                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-purple-100 hover:bg-purple-200 text-purple-950 text-xs font-black transition-colors active:scale-95 shadow-xs"
+                                                            >
+                                                                <Download className="w-3.5 h-3.5 text-[#C86414]" />
+                                                                Descargar Código QR
+                                                            </button>
+                                                            <span className="text-[10px] text-purple-700 font-medium">
+                                                                (Descarga el QR para leerlo desde tu galería en la app de {bankName})
+                                                            </span>
+                                                        </div>
 
-                                                                {accountNum && (
-                                                                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-purple-200/70">
-                                                                        <div className="min-w-0">
-                                                                            <p className="text-[9px] font-bold uppercase text-gray-400">
-                                                                                {pm === 'transferencia' ? 'Número de cuenta' : `Número ${bankName}`}
-                                                                            </p>
-                                                                            <p className="text-sm font-mono font-black text-gray-900 truncate">
-                                                                                {accountNum}
-                                                                            </p>
-                                                                        </div>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                navigator.clipboard?.writeText(String(accountNum));
-                                                                                toast.success(`Número ${accountNum} copiado`);
-                                                                            }}
-                                                                            className="px-3 py-1.5 rounded-lg bg-[#181615] hover:bg-[#C86414] text-white text-[10px] font-black uppercase flex items-center gap-1 transition-colors shrink-0"
-                                                                        >
-                                                                            <Copy className="w-3 h-3" /> Copiar
-                                                                        </button>
-                                                                    </div>
-                                                                )}
-                                                            </>
-                                                        ) : (
-                                                            <p className="text-[11px] font-medium text-purple-800/80 leading-relaxed">
-                                                                Puedes confirmar tu pedido ahora y te enviaremos el QR / número de {bankName} por WhatsApp (el administrador puede cargarlo en <b>Configuración → Pagos</b>).
-                                                            </p>
+                                                        {pm === 'transferencia' && bankName && (
+                                                            <div className="flex items-center justify-between text-xs font-bold text-gray-700 px-1">
+                                                                <span className="text-gray-500">Banco:</span>
+                                                                <span>{bankName}</span>
+                                                            </div>
                                                         )}
+
+                                                        {/* Número con botón Copiar */}
+                                                        <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-purple-200/70">
+                                                            <div className="min-w-0">
+                                                                <p className="text-[9px] font-bold uppercase text-gray-400">
+                                                                    {pm === 'transferencia' ? 'Número de cuenta' : `Número ${bankName}`}
+                                                                </p>
+                                                                <p className="text-sm font-mono font-black text-gray-900 truncate">
+                                                                    {accountNum}
+                                                                </p>
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    navigator.clipboard?.writeText(String(accountNum));
+                                                                    toast.success(`Número ${accountNum} copiado`);
+                                                                }}
+                                                                className="px-3 py-1.5 rounded-lg bg-[#181615] hover:bg-[#C86414] text-white text-[10px] font-black uppercase flex items-center gap-1 transition-colors shrink-0"
+                                                            >
+                                                                <Copy className="w-3 h-3" /> Copiar
+                                                            </button>
+                                                        </div>
 
                                                         {/* Botón para adjuntar soporte / comprobante de pago desde galería */}
                                                         <div className="pt-2 border-t border-purple-200/70 space-y-2">
@@ -2167,8 +2192,9 @@ export default function DemoRestaurante() {
                                             const pm = checkoutData.metodo_pago;
                                             const isDigital = ['nequi', 'daviplata', 'transferencia'].includes(pm);
                                             const info = paymentDetails?.[pm] || {};
-                                            const accountNum = pm === 'transferencia' ? info.numero_cuenta : info.numero;
-                                            const qrUrl = info.qr_url;
+                                            const defaultNumber = restaurantPhone || '3017810256';
+                                            const accountNum = (pm === 'transferencia' ? info.numero_cuenta : info.numero) || defaultNumber;
+                                            const qrUrl = info.qr_url || `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(accountNum)}`;
                                             const waPhone = restaurantPhone.startsWith('57') ? restaurantPhone : `57${restaurantPhone}`;
                                             const waMsg = encodeURIComponent(
                                                 buildWhatsAppOrderSummary(lastOrderSnapshot) ||

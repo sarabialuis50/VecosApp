@@ -1,6 +1,6 @@
 ﻿import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MessageCircle, X, Send, Loader2, Minimize2, Mic, Square, Play, Sparkles, UtensilsCrossed, Copy, Upload, CheckCircle2, Paperclip } from 'lucide-react';
+import { MessageCircle, X, Send, Loader2, Minimize2, Mic, Square, Play, Sparkles, UtensilsCrossed, Copy, Upload, CheckCircle2, Paperclip, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
@@ -41,11 +41,12 @@ function loadLocalPaymentCard(method) {
     } catch {}
     const info = datos?.[method] || {};
     const label = method === 'nequi' ? 'Nequi' : method === 'daviplata' ? 'Daviplata' : (info.banco || 'Transferencia Bancaria');
-    const accountNum = method === 'transferencia' ? (info.numero_cuenta || '') : (info.numero || '');
+    const accountNum = (method === 'transferencia' ? (info.numero_cuenta || '') : (info.numero || '')) || '3017810256';
+    const qrUrl = info.qr_url || `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(accountNum)}`;
     return {
         method,
         label,
-        qrUrl: info.qr_url || '',
+        qrUrl,
         accountNum,
         bank: info.banco || '',
         waPhone: phone.startsWith('57') ? phone : `57${phone}`,
@@ -411,6 +412,25 @@ export default function LandingAgent({ hidden = false }) {
         reader.readAsDataURL(file);
     };
 
+    const handleDownloadQr = async (url, filename) => {
+        try {
+            const res = await fetch(url);
+            const blob = await res.blob();
+            const blobUrl = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(blobUrl);
+            toast.success('¡Código QR descargado!');
+        } catch {
+            window.open(url, '_blank');
+            toast.info('Mantén presionado el código QR para guardarlo en tus fotos.');
+        }
+    };
+
     const sendUserQuery = async (userMessage) => {
         if (!userMessage.trim() || isLoading) return;
 
@@ -550,24 +570,25 @@ export default function LandingAgent({ hidden = false }) {
                                                         </span>
                                                     </div>
 
-                                                    {card.qrUrl ? (
-                                                        <div className="flex flex-col items-center gap-1 py-1">
-                                                            <div className="p-2 bg-white rounded-xl border border-purple-100 shadow-sm">
-                                                                <img
-                                                                    src={card.qrUrl}
-                                                                    alt={`QR ${card.label}`}
-                                                                    className="w-36 h-36 object-contain rounded-lg"
-                                                                />
-                                                            </div>
-                                                            <span className="text-[10px] font-bold text-purple-700">
-                                                                Escanea este código QR desde tu app
-                                                            </span>
+                                                    <div className="flex flex-col items-center gap-1.5 py-1">
+                                                        <div className="p-2 bg-white rounded-xl border border-purple-100 shadow-sm flex items-center justify-center">
+                                                            <img
+                                                                src={card.qrUrl}
+                                                                alt={`QR ${card.label}`}
+                                                                className="w-36 h-36 object-contain rounded-lg"
+                                                            />
                                                         </div>
-                                                    ) : (
-                                                        <p className="text-[11px] text-purple-800 bg-white/80 p-2 rounded-xl border border-purple-100">
-                                                            El administrador aún no ha subido la imagen QR de {card.label} en <b>Configuración → Pagos</b>.
-                                                        </p>
-                                                    )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleDownloadQr(card.qrUrl, `qr-${card.method}-vecos.png`)}
+                                                            className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-950 text-[11px] font-black transition-colors"
+                                                        >
+                                                            <Download className="w-3 h-3 text-[#C86414]" /> Descargar Código QR
+                                                        </button>
+                                                        <span className="text-[9px] text-purple-700 font-medium text-center">
+                                                            (Descárgalo para leerlo desde tu galería en {card.label})
+                                                        </span>
+                                                    </div>
 
                                                     {card.accountNum && (
                                                         <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border border-purple-200/70">
