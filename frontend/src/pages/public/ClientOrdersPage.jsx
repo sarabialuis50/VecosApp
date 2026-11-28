@@ -15,6 +15,10 @@ export default function ClientOrdersPage() {
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
 
+    const accountUrl = slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/mi-cuenta` : '/mi-cuenta';
+    const menuUrl = slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/menu` : '/menu';
+    const trackingUrl = (orderId) => slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/mis-pedidos?order=${orderId}` : `/mis-pedidos?order=${orderId}`;
+
     // Hidden orders state (frontend hide only)
     const [hiddenOrderIds, setHiddenOrderIds] = useState(() => {
         const saved = localStorage.getItem('client_hidden_orders');
@@ -30,11 +34,11 @@ export default function ClientOrdersPage() {
 
     useEffect(() => {
         if (!token) {
-            navigate(`/${slug}/mi-cuenta`);
+            navigate(accountUrl);
             return;
         }
         fetchOrders();
-    }, [token, slug]);
+    }, [token, slug, accountUrl]);
 
     const markOrdersAsSeen = (ordersList) => {
         try {
@@ -101,7 +105,7 @@ export default function ClientOrdersPage() {
             {/* Header */}
             <header className="bg-white sticky top-0 z-50 border-b border-gray-100 shadow-sm">
                 <div className="max-w-4xl mx-auto px-4 h-16 flex items-center gap-4">
-                    <Button variant="ghost" size="icon" onClick={() => navigate(`/${slug}/mi-cuenta`)} className="rounded-full hover:bg-gray-100">
+                    <Button variant="ghost" size="icon" onClick={() => navigate(accountUrl)} className="rounded-full hover:bg-gray-100">
                         <ArrowLeft className="w-5 h-5 text-gray-700" />
                     </Button>
                     <h1 className="text-xl font-black tracking-tight text-[#111814]">Mis Pedidos</h1>
@@ -117,7 +121,7 @@ export default function ClientOrdersPage() {
                         <h2 className="text-xl font-black text-[#111814] mb-2">No tienes pedidos aún</h2>
                         <p className="text-gray-500 mb-8">¡Explora nuestro menú y realiza tu primer pedido!</p>
                         <Button
-                            onClick={() => navigate(slug === 'demo-restaurante' ? '/demo-restaurante' : `/${slug}/menu`)}
+                            onClick={() => navigate(menuUrl)}
                             className="bg-[#4ADE80] hover:bg-[#22C55E] text-[#111814] font-bold px-8 py-6 rounded-2xl shadow-lg shadow-[#4ADE80]/20"
                         >
                             Ir al Menú
@@ -181,7 +185,7 @@ export default function ClientOrdersPage() {
                                             {['pendiente', 'en_proceso', 'en_camino'].includes(order.estado) && (
                                                 <Button
                                                     className="bg-[#4ADE80] hover:bg-[#22C55E] text-[#111814] font-bold rounded-xl h-10 shadow-lg shadow-[#4ADE80]/20"
-                                                    onClick={() => navigate(`/${slug}/mis-pedidos?order=${order.id}`)}
+                                                    onClick={() => navigate(trackingUrl(order.id))}
                                                 >
                                                     Rastrear Pedido
                                                 </Button>
@@ -190,7 +194,7 @@ export default function ClientOrdersPage() {
                                                 <Button
                                                     variant="outline"
                                                     className="border-2 border-gray-100 hover:bg-gray-50 text-gray-600 font-bold rounded-xl h-10"
-                                                    onClick={() => navigate(slug === 'demo-restaurante' ? '/demo-restaurante' : `/${slug}/menu`)}
+                                                    onClick={() => navigate(menuUrl)}
                                                 >
                                                     Volver a pedir
                                                 </Button>

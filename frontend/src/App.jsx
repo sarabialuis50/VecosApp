@@ -131,7 +131,12 @@ function AppRoutes() {
       <Route path="/configuracion" element={<ProtectedRoute><ConfiguracionPage /></ProtectedRoute>} />
       <Route path="/inventario" element={<ProtectedRoute><InventarioPage /></ProtectedRoute>} />
 
-      {/* Redirecciones automáticas desde rutas antiguas con /demo-restaurante */}
+      {/* Redirecciones automáticas desde rutas antiguas con /demo-restaurante o /undefined */}
+      <Route path="/undefined" element={<Navigate to="/menu" replace />} />
+      <Route path="/undefined/menu" element={<Navigate to="/menu" replace />} />
+      <Route path="/undefined/mi-cuenta" element={<Navigate to="/mi-cuenta" replace />} />
+      <Route path="/undefined/mi-cuenta/*" element={<Navigate to="/mi-cuenta" replace />} />
+      <Route path="/undefined/*" element={<Navigate to="/menu" replace />} />
       <Route path="/demo" element={<Navigate to="/menu" replace />} />
       <Route path="/demo-restaurante" element={<Navigate to="/menu" replace />} />
       <Route path="/demo-restaurante/menu" element={<Navigate to="/menu" replace />} />

@@ -24,6 +24,7 @@ const API_BASE = RAW_API ? (RAW_API.endsWith('/api') ? RAW_API : `${RAW_API}/api
 export default function ClientEditProfilePage() {
     const { slug } = useParams();
     const navigate = useNavigate();
+    const accountUrl = slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/mi-cuenta` : '/mi-cuenta';
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
@@ -50,11 +51,11 @@ export default function ClientEditProfilePage() {
 
     useEffect(() => {
         if (!token) {
-            navigate(`/${slug}/mi-cuenta`);
+            navigate(accountUrl);
             return;
         }
         fetchProfile();
-    }, [token, slug]);
+    }, [token, slug, accountUrl]);
 
     const fetchProfile = async () => {
         if (token && token.startsWith('vecos-client-session:')) {
@@ -352,7 +353,7 @@ export default function ClientEditProfilePage() {
                     <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => navigate(`/${slug}/mi-cuenta`)}
+                        onClick={() => navigate(accountUrl)}
                         className="rounded-full hover:bg-gray-100"
                     >
                         <ArrowLeft className="w-5 h-5 text-gray-700" />
@@ -458,7 +459,7 @@ export default function ClientEditProfilePage() {
                         <Button
                             type="button"
                             variant="outline"
-                            onClick={() => navigate(`/${slug}/mi-cuenta`)}
+                            onClick={() => navigate(accountUrl)}
                             className="flex-1 h-12 rounded-xl font-bold border-2 border-gray-200 text-gray-700 hover:border-[#22C55E] hover:text-[#22C55E] hover:bg-white transition-all"
                         >
                             Cancelar
