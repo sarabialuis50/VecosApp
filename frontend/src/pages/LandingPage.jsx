@@ -475,22 +475,27 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-20">
             {/* Brand Identity (Single Business) */}
-            <Link to="/" className="flex items-center gap-3 group">
-              <div className="w-10 h-10 rounded-full bg-[#C86414] overflow-hidden flex items-center justify-center text-white shadow-md shadow-[#C86414]/20 group-hover:scale-105 transition-transform">
+            <Link to="/" className="flex items-center gap-2.5 sm:gap-3 group min-w-0">
+              <div className="size-9 sm:size-10 rounded-full bg-[#C86414] overflow-hidden flex items-center justify-center text-white shadow-md shadow-[#C86414]/20 group-hover:scale-105 transition-transform shrink-0">
                 <img
                   src={user?.logo_url || (typeof window !== 'undefined' && localStorage.getItem('fogon_mesa_logo')) || '/images/vecos-logo.jpg'}
                   alt="Veco's Restaurante"
                   className="w-full h-full object-cover"
                 />
               </div>
-              <div className="leading-none">
-                <span
-                  className="block text-xl sm:text-2xl font-bold tracking-tight text-[#FBF9F5]"
-                  style={{ fontFamily: "'Fraunces', Georgia, serif" }}
-                >
-                  Veco&apos;s Restaurante
-                </span>
-                <span className="block text-[10px] uppercase tracking-[0.22em] text-[#D9B99B] font-semibold mt-0.5">
+              <div className="flex flex-col justify-center min-w-0">
+                <div className="flex items-baseline gap-1 leading-tight">
+                  <span
+                    className="text-sm sm:text-lg md:text-xl font-bold tracking-tight text-[#FBF9F5]"
+                    style={{ fontFamily: "'Fraunces', Georgia, serif" }}
+                  >
+                    Veco&apos;s
+                  </span>
+                  <span className="text-[11px] sm:text-sm font-medium tracking-normal text-[#E7E0D6]/85">
+                    Restaurante
+                  </span>
+                </div>
+                <span className="block text-[7.5px] sm:text-[9px] uppercase tracking-[0.16em] sm:tracking-[0.2em] text-[#D9B99B] font-semibold mt-0.5 leading-none">
                   Sabor que te encanta
                 </span>
               </div>
