@@ -1015,13 +1015,17 @@ export default function DemoRestaurante() {
             };
 
             // Enviar orden al backend en tiempo real para Cocina y Base de Datos
+            let backendOrderId = null;
+            let backendOrderSeq = null;
             try {
                 const apiRes = await axios.post(`${API_BASE}/orders/vecos`, orderApiPayload);
+                if (apiRes.data?.id) backendOrderId = String(apiRes.data.id);
                 if (apiRes.data?.numero_secuencial) {
+                    backendOrderSeq = apiRes.data.numero_secuencial;
                     orderNum = `VEC-${apiRes.data.numero_secuencial}`;
                     setLastOrderNumber(orderNum);
-                } else if (apiRes.data?.id) {
-                    orderNum = String(apiRes.data.id);
+                } else if (backendOrderId) {
+                    orderNum = backendOrderId;
                     setLastOrderNumber(orderNum);
                 }
             } catch (apiErr) {
@@ -1029,8 +1033,9 @@ export default function DemoRestaurante() {
             }
 
             const newOrderRecord = {
-                id: orderNum,
+                id: backendOrderId || orderNum,
                 numero_orden: orderNum,
+                numero_secuencial: backendOrderSeq,
                 cliente_nombre: checkoutData.nombre.trim(),
                 cliente_telefono: checkoutData.telefono.trim(),
                 tipo: mappedTipo,

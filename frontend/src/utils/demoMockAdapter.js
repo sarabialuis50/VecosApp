@@ -571,6 +571,51 @@ function readFileAsDataUrl(file) {
   });
 }
 
+async function fetchRemoteOrders(url) {
+  try {
+    const res = await window.fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return Array.isArray(json) ? json : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeRemoteAndLocalOrders(remoteOrders, localOrders, ascending = false) {
+  const seenIds = new Set();
+  const seenSeqs = new Set();
+  const merged = [];
+
+  for (const o of remoteOrders || []) {
+    const idKey = o.id ? String(o.id) : null;
+    const seqKey = o.numero_secuencial ? String(o.numero_secuencial) : null;
+    if (idKey) seenIds.add(idKey);
+    if (seqKey) seenSeqs.add(seqKey);
+    merged.push(o);
+  }
+
+  for (const o of localOrders || []) {
+    const idKey = o.id ? String(o.id) : null;
+    const seqKey = o.numero_secuencial ? String(o.numero_secuencial) : null;
+    const orderNumDigits = String(o.numero_orden || o.id || '').replace(/\D/g, '');
+    if (idKey && seenIds.has(idKey)) continue;
+    if (seqKey && seenSeqs.has(seqKey)) continue;
+    if (orderNumDigits && seenSeqs.has(orderNumDigits)) continue;
+    if (idKey) seenIds.add(idKey);
+    if (seqKey) seenSeqs.add(seqKey);
+    merged.push(o);
+  }
+
+  return merged.sort((a, b) => {
+    const diff = new Date(a.created_at || 0) - new Date(b.created_at || 0);
+    return ascending ? diff : -diff;
+  });
+}
+
 export async function demoMockAdapter(config) {
   const method = (config.method || 'get').toLowerCase();
   const rawUrl = config.url || '';
@@ -641,26 +686,57 @@ export async function demoMockAdapter(config) {
     }
   }
 
-  // 3. Orders (persisted + auto-syncs Customers, Loyalty Points, and Tables)
+  // 3. Orders (synced with real backend + local fallback for Kitchen, Orders & Analytics)
   else if (path.match(/^\/orders\/[^/]+\/active$/)) {
-    const orders = loadOrders();
-    data = orders.filter((o) => o.estado !== 'entregado' && o.estado !== 'cancelado');
+    const baseApi = (config.baseURL || '/api').replace(/\/$/, '');
+    const queryStr = config.params && Object.keys(config.params).length > 0
+      ? '?' + new URLSearchParams(config.params).toString()
+      : (urlObj.search || '');
+    const remoteActive = await fetchRemoteOrders(`${baseApi}${path}${queryStr}`);
+    const localActive = loadOrders().filter((o) => o.estado !== 'entregado' && o.estado !== 'cancelado');
+    data = remoteActive !== null
+      ? mergeRemoteAndLocalOrders(remoteActive, localActive, true)
+      : localActive;
   } else if (path.match(/^\/orders\/[^/]+$/)) {
-    const orders = loadOrders();
+    const baseApi = (config.baseURL || '/api').replace(/\/$/, '');
     if (method === 'post') {
-      data = registerRealOrder(body);
+      let remoteCreated = null;
+      try {
+        const res = await window.fetch(`${baseApi}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) remoteCreated = await res.json();
+      } catch {}
+      data = registerRealOrder(remoteCreated ? { ...body, ...remoteCreated } : body);
     } else {
+      const remoteOrders = await fetchRemoteOrders(`${baseApi}${path}${urlObj.search || ''}`);
+      const localOrders = loadOrders();
+      const merged = remoteOrders !== null
+        ? mergeRemoteAndLocalOrders(remoteOrders, localOrders, false)
+        : localOrders;
       const limit = Number(urlObj.searchParams.get('limit') || 0);
-      data = limit > 0 ? orders.slice(0, limit) : orders;
+      data = limit > 0 ? merged.slice(0, limit) : merged;
     }
   } else if (path.match(/^\/orders\/[^/]+\/[^/]+$/)) {
+    const baseApi = (config.baseURL || '/api').replace(/\/$/, '');
     const orderId = path.split('/').pop();
     let orders = loadOrders();
     if (method === 'put' || method === 'patch') {
-      orders = orders.map((o) => (String(o.id) === String(orderId) ? { ...o, ...body } : o));
+      let remoteUpdated = null;
+      try {
+        const res = await window.fetch(`${baseApi}${path}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) remoteUpdated = await res.json();
+      } catch {}
+      orders = orders.map((o) => (String(o.id) === String(orderId) ? { ...o, ...body, ...(remoteUpdated || {}) } : o));
       saveOrders(orders);
       syncTableStatuses(orders);
-      data = orders.find((o) => String(o.id) === String(orderId)) || { ok: true };
+      data = remoteUpdated || orders.find((o) => String(o.id) === String(orderId)) || { ok: true };
     } else if (method === 'delete') {
       orders = orders.filter((o) => String(o.id) !== String(orderId));
       saveOrders(orders);
