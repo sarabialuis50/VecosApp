@@ -2541,17 +2541,78 @@ async def create_order(slug: str, data: OrderCreate, background_tasks: Backgroun
         logger.info(f"Inserting into DB: {order_dict.get('id')} with seq: {order_dict['numero_secuencial']}")
         
         # Proyecto de un solo negocio: siempre registrar pedido real (sin modo demo)
-        supabase.table('pedidos').insert(order_dict).execute()
+        try:
+            supabase.table('pedidos').insert(order_dict).execute()
+        except Exception as ins_err:
+            logger.warning(f"Initial insert error in pedidos, retrying without optional extra fields: {ins_err}")
+            for col in ['comprobante_pago', 'comprobante_nombre', 'cupon_ruleta', 'descuento_cupon', 'icopor_total']:
+                order_dict.pop(col, None)
+            supabase.table('pedidos').insert(order_dict).execute()
         
         # Update table status if mesa_id provided
         if data.mesa_id:
-            supabase.table('mesas').update({"estado": "ocupada"}).eq("id", data.mesa_id).execute()
+            try:
+                supabase.table('mesas').update({"estado": "ocupada"}).eq("id", data.mesa_id).execute()
+            except Exception as me:
+                logger.warning(f"Error updating table status: {me}")
         
         # Broadcast new order to kitchen
-        await manager.broadcast(business_id, {
-            "type": "new_order",
-            "data": order_dict
-        })
+        try:
+            await manager.broadcast(business_id, {
+                "type": "new_order",
+                "data": order_dict
+            })
+        except Exception as be:
+            logger.warning(f"Error broadcasting order to kitchen: {be}")
+
+        # Otorgar puntos de fidelización si el cliente tiene teléfono registrado
+        try:
+            if order.cliente_telefono:
+                clean_phone = re.sub(r'\D', '', str(order.cliente_telefono))
+                if clean_phone:
+                    last10 = clean_phone[-10:] if len(clean_phone) >= 10 else clean_phone
+                    config_res = supabase.table('fidelizacion_config').select('*').eq('negocio_id', business_id).execute()
+                    cfg = config_res.data[0] if config_res.data else {}
+                    if cfg.get('activo', True):
+                        ppp = cfg.get('pesos_por_punto') or 1000
+                        pts_to_add = int((total or 0) // ppp)
+                        if pts_to_add > 0:
+                            cp_res = supabase.table('clientes_puntos').select('*').eq('negocio_id', business_id).ilike('telefono', f'%{last10}%').execute()
+                            cust_id = None
+                            if cp_res.data:
+                                cp = cp_res.data[0]
+                                new_tot = int(cp.get('puntos_totales') or 0) + pts_to_add
+                                new_act = int(cp.get('puntos_actuales') or 0) + pts_to_add
+                                supabase.table('clientes_puntos').update({
+                                    "puntos_totales": new_tot,
+                                    "puntos_actuales": new_act,
+                                    "nombre": order.cliente_nombre or cp.get('nombre')
+                                }).eq("id", cp['id']).execute()
+                                cust_id = cp['id']
+                            else:
+                                new_cp = {
+                                    "negocio_id": business_id,
+                                    "telefono": clean_phone,
+                                    "nombre": order.cliente_nombre or f"Cliente {last10[-4:]}",
+                                    "puntos_totales": pts_to_add,
+                                    "puntos_actuales": pts_to_add
+                                }
+                                ins = supabase.table('clientes_puntos').insert(new_cp).execute()
+                                if ins.data:
+                                    cust_id = ins.data[0]['id']
+                            if cust_id:
+                                try:
+                                    supabase.table('transacciones_puntos').insert({
+                                        "cliente_puntos_id": cust_id,
+                                        "tipo": "ganado",
+                                        "puntos": pts_to_add,
+                                        "descripcion": f"Pedido #{order.numero_secuencial or order.id}",
+                                        "monto": total
+                                    }).execute()
+                                except Exception as te:
+                                    logger.warning(f"Error creating loyalty transaction: {te}")
+        except Exception as l_err:
+            logger.warning(f"Error awarding loyalty points: {l_err}")
 
         # 2. Credits Deduction Logic
         # Notificaciones WA: 2 Créditos (Cliente + Negocio)
@@ -6038,7 +6099,12 @@ async def create_client_address(data: AddressCreate, client: Cliente = Depends(g
 
 @api_router.get("/client/orders")
 async def get_client_orders(slug: str = None, client: Cliente = Depends(get_current_client)):
-    query = supabase.table('pedidos').select('*').eq('cliente_telefono', client.telefono).order('created_at', desc=True)
+    clean_phone = re.sub(r'\D', '', str(client.telefono or ''))
+    last10 = clean_phone[-10:] if len(clean_phone) >= 10 else clean_phone
+    if last10:
+        query = supabase.table('pedidos').select('*').ilike('cliente_telefono', f'%{last10}%').order('created_at', desc=True)
+    else:
+        query = supabase.table('pedidos').select('*').eq('cliente_telefono', client.telefono).order('created_at', desc=True)
     
     if slug:
         # Get business ID

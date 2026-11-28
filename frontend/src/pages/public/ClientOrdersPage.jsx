@@ -33,11 +33,38 @@ export default function ClientOrdersPage() {
     };
 
     useEffect(() => {
-        if (!token) {
+        let activeToken = token;
+        if (!activeToken) {
+            try {
+                const savedProf = localStorage.getItem('universal_client_profile');
+                if (savedProf) {
+                    const prof = JSON.parse(savedProf);
+                    const clean = String(prof.telefono || '').replace(/\D/g, '').slice(-10);
+                    if (clean) {
+                        activeToken = `vecos-client-session:${clean}`;
+                        localStorage.setItem('client_token', activeToken);
+                    }
+                }
+            } catch {}
+        }
+        if (!activeToken) {
+            try {
+                const all = JSON.parse(localStorage.getItem('vecos_orders') || '[]');
+                if (Array.isArray(all) && all.length > 0) {
+                    const phone = String(all[0].cliente_telefono || '').replace(/\D/g, '').slice(-10);
+                    if (phone) {
+                        activeToken = `vecos-client-session:${phone}`;
+                        localStorage.setItem('client_token', activeToken);
+                    }
+                }
+            } catch {}
+        }
+
+        if (!activeToken) {
             navigate(accountUrl);
             return;
         }
-        fetchOrders();
+        fetchOrders(activeToken);
     }, [token, slug, accountUrl]);
 
     const markOrdersAsSeen = (ordersList) => {
@@ -52,44 +79,66 @@ export default function ClientOrdersPage() {
         }
     };
 
-    const fetchOrders = async () => {
-        if (token && token.startsWith('vecos-client-session:')) {
-            const last10 = token.replace('vecos-client-session:', '');
-            let realOrders = [];
+    const fetchOrders = async (activeToken = token) => {
+        let clientPhone = '';
+        if (activeToken && activeToken.startsWith('vecos-client-session:')) {
+            clientPhone = activeToken.replace('vecos-client-session:', '');
+        } else {
             try {
-                const all = JSON.parse(localStorage.getItem('vecos_orders') || '[]');
-                realOrders = (Array.isArray(all) ? all : []).filter((o) => {
-                    const d = String(o.cliente_telefono || '').replace(/\D/g, '');
-                    return d.slice(-10) === last10;
-                });
+                const saved = localStorage.getItem('universal_client_profile');
+                if (saved) clientPhone = String(JSON.parse(saved).telefono || '').replace(/\D/g, '').slice(-10);
             } catch {}
-            setOrders(realOrders);
-            markOrdersAsSeen(realOrders);
-            setLoading(false);
-            return;
         }
+
+        // 1. Cargar pedidos locales
+        let localOrders = [];
+        try {
+            const all = JSON.parse(localStorage.getItem('vecos_orders') || '[]');
+            if (Array.isArray(all)) {
+                localOrders = clientPhone
+                    ? all.filter((o) => {
+                        const d = String(o.cliente_telefono || '').replace(/\D/g, '');
+                        return d.slice(-10) === clientPhone;
+                    })
+                    : all;
+            }
+        } catch {}
+
+        // 2. Cargar pedidos remotos desde backend
+        let remoteOrders = [];
         try {
             const rawApi = (import.meta.env && (import.meta.env.VITE_BACKEND_URL || import.meta.env.REACT_APP_BACKEND_URL)) || '';
             const apiBase = rawApi ? (rawApi.endsWith('/api') ? rawApi : `${rawApi}/api`) : '/api';
-            const api = axios.create({
-                baseURL: apiBase,
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const headers = activeToken && !activeToken.startsWith('vecos-client-session:')
+                ? { Authorization: `Bearer ${activeToken}` }
+                : {};
+            const api = axios.create({ baseURL: apiBase, headers });
 
-            const res = await api.get('/client/orders');
-            const list = Array.isArray(res.data) ? res.data : [];
-            setOrders(list);
-            markOrdersAsSeen(list);
-        } catch (error) {
-            console.error(error);
-            if (error.response?.status === 401) {
-                navigate('/mi-cuenta');
-            } else {
-                setOrders([]);
+            if (activeToken && !activeToken.startsWith('vecos-client-session:')) {
+                const res = await api.get('/client/orders');
+                if (Array.isArray(res.data)) remoteOrders = res.data;
+            } else if (clientPhone) {
+                const res = await api.get(`/orders/vecos/my-orders?query=${encodeURIComponent(clientPhone)}`);
+                if (Array.isArray(res.data)) remoteOrders = res.data;
             }
-        } finally {
-            setLoading(false);
+        } catch (error) {
+            console.warn('Aviso al consultar pedidos del backend:', error);
         }
+
+        // 3. Unir pedidos sin duplicados por ID o número de orden
+        const seen = new Set();
+        const merged = [];
+        for (const o of [...localOrders, ...remoteOrders]) {
+            const key = String(o.id || o.numero_orden || o.numero_secuencial || '');
+            if (key && !seen.has(key)) {
+                seen.add(key);
+                merged.push(o);
+            }
+        }
+
+        setOrders(merged);
+        markOrdersAsSeen(merged);
+        setLoading(false);
     };
 
     if (loading) {

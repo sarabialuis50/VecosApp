@@ -43,7 +43,20 @@ export default function ClientProfilePage() {
             localStorage.removeItem('client_token');
             return null;
         }
-        return stored;
+        if (stored) return stored;
+        try {
+            const savedProfile = localStorage.getItem('universal_client_profile');
+            if (savedProfile) {
+                const parsed = JSON.parse(savedProfile);
+                const clean = String(parsed.telefono || '').replace(/\D/g, '').slice(-10);
+                if (clean) {
+                    const autoToken = `vecos-client-session:${clean}`;
+                    localStorage.setItem('client_token', autoToken);
+                    return autoToken;
+                }
+            }
+        } catch {}
+        return null;
     });
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -268,11 +281,18 @@ export default function ClientProfilePage() {
             });
 
             const storedPts = Number(localStorage.getItem(`fogon_mesa_pts_${last10}`) || 0);
-            const customerPts = Math.max(Number(match?.puntos_totales ?? match?.puntos ?? 0), storedPts);
+            let profilePts = 0;
+            let savedName = '';
+            try {
+                const prof = JSON.parse(localStorage.getItem('universal_client_profile') || '{}');
+                profilePts = Number(prof.puntos || 0);
+                savedName = prof.nombre || '';
+            } catch {}
+            const customerPts = Math.max(Number(match?.puntos_totales ?? match?.puntos ?? 0), storedPts, profilePts);
 
             setUser({
                 id: match?.id || `cli-${last10}`,
-                nombre: match?.nombre || match?.name || `Cliente ${last10.slice(-4)}`,
+                nombre: savedName || match?.nombre || match?.name || `Cliente ${last10.slice(-4)}`,
                 telefono: match?.telefono || last10,
                 email: match?.email || '',
                 avatar_url: match?.avatar_url || '',

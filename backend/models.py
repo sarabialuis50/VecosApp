@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, ConfigDict, field_validator
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Union
 from datetime import datetime, timezone
 from enum import Enum
 import uuid
@@ -348,7 +348,7 @@ class OrderItem(BaseModel):
 # Order Models
 class OrderBase(BaseModel):
     mesa_id: Optional[str] = None
-    mesa_numero: Optional[int] = None
+    mesa_numero: Optional[Union[int, str]] = None
     items: List[OrderItem]
     notas: Optional[str] = None
     cliente_nombre: Optional[str] = None
@@ -361,6 +361,11 @@ class OrderBase(BaseModel):
     costo_envio: Optional[float] = 0.0
     cliente_lat: Optional[float] = None
     cliente_lng: Optional[float] = None
+    comprobante_pago: Optional[str] = None
+    comprobante_nombre: Optional[str] = None
+    cupon_ruleta: Optional[str] = None
+    descuento_cupon: Optional[float] = 0.0
+    icopor_total: Optional[float] = 0.0
 
 
 class OrderCreate(OrderBase):

@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link, useParams, useSearchParams } from 'react-router-dom';
+import axios from 'axios';
 import { registerRealOrder } from '@/utils/demoMockAdapter';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -60,6 +61,9 @@ import {
     ensureVecosMenuMigration,
 } from '@/utils/menuIngredients';
 import { VECOS_CATEGORIES, VECOS_PRODUCTS } from '@/utils/vecosMenuData';
+
+const RAW_API = (import.meta.env && (import.meta.env.VITE_BACKEND_URL || import.meta.env.REACT_APP_BACKEND_URL || import.meta.env.VITE_API_URL)) || '';
+const API_BASE = RAW_API ? (RAW_API.endsWith('/api') ? RAW_API : `${RAW_API}/api`) : '/api';
 
 // Normalización fonética para búsquedas tolerantes en español (acentos, s/z/c, b/v, ll/y)
 const normalizeSearchText = (text) => {
@@ -916,7 +920,7 @@ export default function DemoRestaurante() {
     const destacados = currentMenuProducts.filter(p => p.destacado);
     const ofertas = currentMenuProducts.filter(p => p.oferta_porcentaje > 0);
 
-    const handleConfirmOrder = () => {
+    const handleConfirmOrder = async () => {
         if (step === 'cart') {
             setStep('checkout');
             setCheckoutErrors({});
@@ -969,10 +973,11 @@ export default function DemoRestaurante() {
             }
 
             setCheckoutErrors({});
-            const orderNum = `VEC-${Math.floor(1000 + Math.random() * 9000)}`;
+            const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+            let orderNum = `VEC-${randomSuffix}`;
             setLastOrderNumber(orderNum);
 
-            // Guardar pedido real en 'vecos_orders' para que aparezca de inmediato en /pedidos y /cocina
+            // Guardar pedido real para que aparezca de inmediato en /pedidos y /cocina
             const mappedTipo = checkoutData.tipo_servicio === 'domicilio'
                 ? 'delivery'
                 : checkoutData.tipo_servicio === 'mesa'
@@ -981,6 +986,48 @@ export default function DemoRestaurante() {
             const couponNote = appliedCoupon?.coupon
                 ? `🎁 CUPÓN RULETA (${appliedCoupon.coupon.codigo_cupon}): ${appliedCoupon.coupon.premio_label}${appliedCoupon.giftDetail ? ` — ${appliedCoupon.giftDetail}` : ''}`
                 : '';
+
+            const cleanPhone = String(checkoutData.telefono || '').replace(/\D/g, '').slice(-10);
+            const earnedPts = Math.floor(finalTotal / 1000);
+
+            // Payload para la API del backend en Render / Supabase
+            const orderApiPayload = {
+                items: cart.map((item) => ({
+                    nombre: item.nombre,
+                    cantidad: item.quantity,
+                    precio_unitario: item.precio,
+                    notas: item.notas || '',
+                    modificadores: item.modificadores_visual || []
+                })),
+                cliente_nombre: checkoutData.nombre.trim(),
+                cliente_telefono: checkoutData.telefono.trim(),
+                tipo: mappedTipo,
+                metodo_pago: checkoutData.metodo_pago,
+                direccion: checkoutData.tipo_servicio === 'domicilio' ? checkoutData.direccion.trim() : null,
+                costo_envio: 0,
+                notas: [couponNote, paymentReceipt ? 'Comprobante de pago adjuntado' : null].filter(Boolean).join(' | '),
+                mesa_numero: checkoutData.tipo_servicio === 'mesa' ? parseInt(String(checkoutData.mesa_numero).replace(/\D/g, '') || '1', 10) : null,
+                comprobante_pago: paymentReceipt?.dataUrl || null,
+                comprobante_nombre: paymentReceipt?.fileName || null,
+                cupon_ruleta: appliedCoupon?.coupon?.codigo_cupon || null,
+                descuento_cupon: appliedCoupon?.discountAmount || 0,
+                icopor_total: icoporTotal,
+            };
+
+            // Enviar orden al backend en tiempo real para Cocina y Base de Datos
+            try {
+                const apiRes = await axios.post(`${API_BASE}/orders/vecos`, orderApiPayload);
+                if (apiRes.data?.numero_secuencial) {
+                    orderNum = `VEC-${apiRes.data.numero_secuencial}`;
+                    setLastOrderNumber(orderNum);
+                } else if (apiRes.data?.id) {
+                    orderNum = String(apiRes.data.id);
+                    setLastOrderNumber(orderNum);
+                }
+            } catch (apiErr) {
+                console.warn('Envío a backend offline/fallback local:', apiErr);
+            }
+
             const newOrderRecord = {
                 id: orderNum,
                 numero_orden: orderNum,
@@ -1014,11 +1061,44 @@ export default function DemoRestaurante() {
                     modificadores: item.modificadores_visual || [],
                 })),
             };
+
             setLastOrderSnapshot(newOrderRecord);
+
+            // Guardar localmente para sincronización instantánea y fidelización local
             try {
                 registerRealOrder(newOrderRecord);
             } catch (e) {
-                console.warn('Error guardando pedido real:', e);
+                console.warn('Error guardando pedido real local:', e);
+            }
+
+            // Sincronizar sesión y puntos de fidelidad del cliente en el dispositivo
+            if (cleanPhone) {
+                if (!localStorage.getItem('client_token')) {
+                    localStorage.setItem('client_token', `vecos-client-session:${cleanPhone}`);
+                }
+                const prevPts = Number(localStorage.getItem(`fogon_mesa_pts_${cleanPhone}`) || 0);
+                const nextPts = prevPts + earnedPts;
+                localStorage.setItem(`fogon_mesa_pts_${cleanPhone}`, String(nextPts));
+
+                try {
+                    const savedProf = localStorage.getItem('universal_client_profile');
+                    const profObj = savedProf ? JSON.parse(savedProf) : {};
+                    const updatedProf = {
+                        ...profObj,
+                        nombre: checkoutData.nombre.trim(),
+                        telefono: checkoutData.telefono.trim(),
+                        direccion: checkoutData.direccion?.trim() || profObj.direccion || '',
+                        puntos: (Number(profObj.puntos || 0) + earnedPts),
+                    };
+                    localStorage.setItem('universal_client_profile', JSON.stringify(updatedProf));
+                } catch {}
+            }
+
+            // Disparar sincronización para todas las vistas activas
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('vecos-data-updated', { detail: { key: 'vecos_orders' } }));
+                window.dispatchEvent(new CustomEvent('vecos-data-updated', { detail: { key: 'vecos_customers' } }));
+                window.dispatchEvent(new Event('storage'));
             }
 
             if (appliedCoupon?.coupon?.codigo_cupon) {
