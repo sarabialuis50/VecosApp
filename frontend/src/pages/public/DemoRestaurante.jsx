@@ -632,6 +632,7 @@ export default function DemoRestaurante() {
     const [lastOrderNumber, setLastOrderNumber] = useState('VEC-1001');
     const [lastOrderSnapshot, setLastOrderSnapshot] = useState(null);
     const [checkoutErrors, setCheckoutErrors] = useState({});
+    const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
     const loadPaymentDetails = () => {
         try {
@@ -699,9 +700,30 @@ export default function DemoRestaurante() {
         }
         const reader = new FileReader();
         reader.onload = () => {
-            const dataUrl = reader.result;
-            setPaymentReceipt({ dataUrl, fileName: file.name });
-            toast.success('¡Soporte de pago adjuntado correctamente!');
+            const rawDataUrl = reader.result;
+            // Comprimir miniatura en canvas para no saturar localStorage ni la red móvil
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const maxDim = 600;
+                    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(img.width * scale));
+                    canvas.height = Math.max(1, Math.round(img.height * scale));
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    const compressed = canvas.toDataURL('image/jpeg', 0.65);
+                    setPaymentReceipt({ dataUrl: compressed, fileName: file.name });
+                } catch {
+                    setPaymentReceipt({ dataUrl: rawDataUrl, fileName: file.name });
+                }
+                toast.success('¡Soporte de pago adjuntado correctamente!');
+            };
+            img.onerror = () => {
+                setPaymentReceipt({ dataUrl: rawDataUrl, fileName: file.name });
+                toast.success('¡Soporte de pago adjuntado correctamente!');
+            };
+            img.src = rawDataUrl;
         };
         reader.readAsDataURL(file);
     };
@@ -979,6 +1001,8 @@ export default function DemoRestaurante() {
                 return;
             }
 
+            if (isSubmittingOrder) return;
+            setIsSubmittingOrder(true);
             setCheckoutErrors({});
             const randomSuffix = Math.floor(1000 + Math.random() * 9000);
             let orderNum = `VEC-${randomSuffix}`;
@@ -997,7 +1021,7 @@ export default function DemoRestaurante() {
             const cleanPhone = String(checkoutData.telefono || '').replace(/\D/g, '').slice(-10);
             const earnedPts = Math.floor(finalTotal / 1000);
 
-            // Payload para la API del backend en Render / Supabase
+            // Payload liviano (< 1KB) para que siempre llegue al servidor desde cualquier red móvil
             const orderApiPayload = {
                 items: cart.map((item) => ({
                     nombre: item.nombre,
@@ -1012,31 +1036,47 @@ export default function DemoRestaurante() {
                 metodo_pago: checkoutData.metodo_pago,
                 direccion: checkoutData.tipo_servicio === 'domicilio' ? checkoutData.direccion.trim() : null,
                 costo_envio: 0,
-                notas: [couponNote, paymentReceipt ? 'Comprobante de pago adjuntado' : null].filter(Boolean).join(' | '),
+                notas: [couponNote, paymentReceipt ? `Comprobante adjuntado (${paymentReceipt.fileName || 'recibo'})` : null].filter(Boolean).join(' | '),
                 mesa_numero: checkoutData.tipo_servicio === 'mesa' ? parseInt(String(checkoutData.mesa_numero).replace(/\D/g, '') || '1', 10) : null,
-                comprobante_pago: paymentReceipt?.dataUrl || null,
                 comprobante_nombre: paymentReceipt?.fileName || null,
                 cupon_ruleta: appliedCoupon?.coupon?.codigo_cupon || null,
                 descuento_cupon: appliedCoupon?.discountAmount || 0,
                 icopor_total: icoporTotal,
             };
 
-            // Enviar orden al backend en tiempo real para Cocina y Base de Datos
+            // Enviar orden al backend en tiempo real para Cocina y Base de Datos (con reintento automático)
             let backendOrderId = null;
             let backendOrderSeq = null;
+            const postOrderToBackend = async () => {
+                const res = await axios.post(`${API_BASE}/orders/vecos`, orderApiPayload, {
+                    timeout: 15000,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+                return res.data;
+            };
             try {
-                const apiRes = await axios.post(`${API_BASE}/orders/vecos`, orderApiPayload);
-                if (apiRes.data?.id) backendOrderId = String(apiRes.data.id);
-                if (apiRes.data?.numero_secuencial) {
-                    backendOrderSeq = apiRes.data.numero_secuencial;
-                    orderNum = `VEC-${apiRes.data.numero_secuencial}`;
+                let apiData = null;
+                try {
+                    apiData = await postOrderToBackend();
+                } catch (firstErr) {
+                    console.warn('Primer intento de envío al backend falló, reintentando...', firstErr);
+                    await new Promise((r) => setTimeout(r, 1200));
+                    apiData = await postOrderToBackend();
+                }
+                if (apiData?.id) backendOrderId = String(apiData.id);
+                if (apiData?.numero_secuencial) {
+                    backendOrderSeq = apiData.numero_secuencial;
+                    orderNum = `VEC-${apiData.numero_secuencial}`;
                     setLastOrderNumber(orderNum);
                 } else if (backendOrderId) {
                     orderNum = backendOrderId;
                     setLastOrderNumber(orderNum);
                 }
             } catch (apiErr) {
-                console.warn('Envío a backend offline/fallback local:', apiErr);
+                console.warn('Envío a backend offline/fallback local tras reintento:', apiErr);
+                toast.warning('Red inestable: tu pedido se guardó localmente. Envía el resumen por WhatsApp para confirmarlo en cocina.');
+            } finally {
+                setIsSubmittingOrder(false);
             }
 
             const newOrderRecord = {
@@ -2364,10 +2404,15 @@ export default function DemoRestaurante() {
                                         )}
                                         <button
                                             onClick={cart.length === 0 ? resetAll : handleConfirmOrder}
-                                            className="w-full h-14 sm:h-16 py-4 bg-[#C86414] hover:bg-[#a9520e] text-white rounded-2xl font-black text-base sm:text-lg shadow-xl shadow-[#C86414]/25 active:scale-95 transition-all flex items-center justify-center gap-2.5"
+                                            disabled={isSubmittingOrder}
+                                            className="w-full h-14 sm:h-16 py-4 bg-[#C86414] hover:bg-[#a9520e] disabled:opacity-70 text-white rounded-2xl font-black text-base sm:text-lg shadow-xl shadow-[#C86414]/25 active:scale-95 transition-all flex items-center justify-center gap-2.5"
                                         >
-                                            {step === 'cart' ? (cart.length === 0 ? 'Ver menu para hacer pedido' : 'Continuar Compra') : 'Confirmar Pedido'}
-                                            {cart.length > 0 && <Send className="w-4 h-4 sm:w-5 sm:h-5" />}
+                                            {isSubmittingOrder
+                                                ? 'Enviando a cocina...'
+                                                : (step === 'cart'
+                                                    ? (cart.length === 0 ? 'Ver menu para hacer pedido' : 'Continuar Compra')
+                                                    : 'Confirmar Pedido')}
+                                            {cart.length > 0 && !isSubmittingOrder && <Send className="w-4 h-4 sm:w-5 sm:h-5" />}
                                         </button>
                                         {step === 'checkout' && (
                                             <button onClick={() => setStep('cart')} className="w-full mt-3 text-xs font-black text-gray-400 uppercase tracking-widest hover:text-gray-900 transition-colors">Volver al carrito</button>
