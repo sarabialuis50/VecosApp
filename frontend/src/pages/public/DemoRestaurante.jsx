@@ -62,8 +62,15 @@ import {
 } from '@/utils/menuIngredients';
 import { VECOS_CATEGORIES, VECOS_PRODUCTS } from '@/utils/vecosMenuData';
 
-const RAW_API = (import.meta.env && (import.meta.env.VITE_BACKEND_URL || import.meta.env.REACT_APP_BACKEND_URL || import.meta.env.VITE_API_URL)) || '';
-const API_BASE = RAW_API ? (RAW_API.endsWith('/api') ? RAW_API : `${RAW_API}/api`) : '/api';
+const RAW_API =
+    (import.meta.env &&
+        (import.meta.env.VITE_API_URL ||
+            import.meta.env.VITE_BACKEND_URL ||
+            import.meta.env.REACT_APP_BACKEND_URL)) ||
+    (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com'
+        ? 'https://vecosapp.onrender.com/api'
+        : '');
+const API_BASE = RAW_API ? (RAW_API.endsWith('/api') ? RAW_API : `${RAW_API.replace(/\/+$/, '')}/api`) : '/api';
 
 // Normalización fonética para búsquedas tolerantes en español (acentos, s/z/c, b/v, ll/y)
 const normalizeSearchText = (text) => {

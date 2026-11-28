@@ -1,11 +1,20 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 
 const getBackendWsUrl = (negocioId) => {
-  const envUrl = (import.meta.env && (import.meta.env.VITE_BACKEND_URL || import.meta.env.REACT_APP_BACKEND_URL));
+  const envUrl =
+    (import.meta.env &&
+      (import.meta.env.VITE_API_URL ||
+        import.meta.env.VITE_BACKEND_URL ||
+        import.meta.env.REACT_APP_BACKEND_URL)) ||
+    (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com'
+      ? 'https://vecosapp.onrender.com/api'
+      : '');
 
   let baseUrl = '';
   if (envUrl && envUrl.startsWith('http')) {
-    baseUrl = envUrl.replace(/^http/, 'ws');
+    const clean = envUrl.replace(/\/+$/, '');
+    const withApi = clean.endsWith('/api') ? clean : `${clean}/api`;
+    baseUrl = withApi.replace(/^http/, 'ws');
   } else {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     baseUrl = `${protocol}//${window.location.host}${envUrl || '/api'}`;

@@ -14,6 +14,7 @@ export default function CocinaPage() {
   const { api, user } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [typeFilter, setTypeFilter] = useState('all');
   const [cocinasDualesActivo, setCocinasDualesActivo] = useState(false);
@@ -38,12 +39,13 @@ export default function CocinaPage() {
     }).finally(() => { setConfigLoading(false); });
   }, [slug, api]);
 
-  const fetchOrders = useCallback(async () => {
+  const fetchOrders = useCallback(async (isManual = false) => {
     try {
       if (isFirstLoadRef.current) setLoading(true);
+      if (isManual) setRefreshing(true);
       const params = kitchenType ? { kitchen_type: kitchenType } : {};
       const response = await api().get(`/orders/${slug}/active`, { params });
-      const incomingOrders = response.data || [];
+      const incomingOrders = Array.isArray(response.data) ? response.data : [];
       const incomingIds = new Set(incomingOrders.map(o => o.id));
       if (!isFirstLoadRef.current) {
         const newPendingOrders = incomingOrders.filter(o =>
@@ -58,10 +60,15 @@ export default function CocinaPage() {
       previousOrdersRef.current = incomingIds;
       isFirstLoadRef.current = false;
       setOrders(incomingOrders);
+      if (isManual) {
+        toast.success(`Cocina actualizada (${incomingOrders.length} ${incomingOrders.length === 1 ? 'pedido activo' : 'pedidos activos'})`, { duration: 2500 });
+      }
     } catch (error) {
       console.error('Error fetching orders:', error);
+      if (isManual) toast.error('No se pudo actualizar la cocina');
     } finally {
       setLoading(false);
+      if (isManual) setRefreshing(false);
     }
   }, [slug, api, soundEnabled, kitchenType]);
 
@@ -168,8 +175,16 @@ export default function CocinaPage() {
             <Button variant="ghost" size="icon" onClick={() => setSoundEnabled(!soundEnabled)} className="text-gray-400 hover:text-white" data-testid="toggle-sound-btn">
               {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
             </Button>
-            <Button variant="ghost" size="icon" onClick={fetchOrders} className="text-gray-400 hover:text-white" data-testid="refresh-orders-btn">
-              <RefreshCw className="w-5 h-5" />
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => fetchOrders(true)}
+              disabled={refreshing}
+              className="text-gray-300 hover:text-white hover:bg-gray-700"
+              data-testid="refresh-orders-btn"
+              title="Actualizar pedidos de cocina"
+            >
+              <RefreshCw className={`w-5 h-5 ${refreshing ? 'animate-spin text-green-400' : ''}`} />
             </Button>
             <Button
               variant="ghost" size="icon"

@@ -107,8 +107,15 @@ export default function ClientOrdersPage() {
         // 2. Cargar pedidos remotos desde backend
         let remoteOrders = [];
         try {
-            const rawApi = (import.meta.env && (import.meta.env.VITE_BACKEND_URL || import.meta.env.REACT_APP_BACKEND_URL)) || '';
-            const apiBase = rawApi ? (rawApi.endsWith('/api') ? rawApi : `${rawApi}/api`) : '/api';
+            const rawApi =
+                (import.meta.env &&
+                    (import.meta.env.VITE_API_URL ||
+                        import.meta.env.VITE_BACKEND_URL ||
+                        import.meta.env.REACT_APP_BACKEND_URL)) ||
+                (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com'
+                    ? 'https://vecosapp.onrender.com/api'
+                    : '');
+            const apiBase = rawApi ? (rawApi.endsWith('/api') ? rawApi : `${rawApi.replace(/\/+$/, '')}/api`) : '/api';
             const headers = activeToken && !activeToken.startsWith('vecos-client-session:')
                 ? { Authorization: `Bearer ${activeToken}` }
                 : {};

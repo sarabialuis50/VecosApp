@@ -571,6 +571,20 @@ function readFileAsDataUrl(file) {
   });
 }
 
+function resolveBackendApiBase(config) {
+  const raw =
+    (config && config.baseURL && config.baseURL !== '/api' ? config.baseURL : '') ||
+    (import.meta.env &&
+      (import.meta.env.VITE_API_URL ||
+        import.meta.env.VITE_BACKEND_URL ||
+        import.meta.env.REACT_APP_BACKEND_URL)) ||
+    (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com'
+      ? 'https://vecosapp.onrender.com/api'
+      : '/api');
+  const trimmed = String(raw || '/api').replace(/\/+$/, '');
+  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
+}
+
 async function fetchRemoteOrders(url) {
   try {
     const res = await window.fetch(url, {
@@ -688,7 +702,7 @@ export async function demoMockAdapter(config) {
 
   // 3. Orders (synced with real backend + local fallback for Kitchen, Orders & Analytics)
   else if (path.match(/^\/orders\/[^/]+\/active$/)) {
-    const baseApi = (config.baseURL || '/api').replace(/\/$/, '');
+    const baseApi = resolveBackendApiBase(config);
     const queryStr = config.params && Object.keys(config.params).length > 0
       ? '?' + new URLSearchParams(config.params).toString()
       : (urlObj.search || '');
@@ -698,7 +712,7 @@ export async function demoMockAdapter(config) {
       ? mergeRemoteAndLocalOrders(remoteActive, localActive, true)
       : localActive;
   } else if (path.match(/^\/orders\/[^/]+$/)) {
-    const baseApi = (config.baseURL || '/api').replace(/\/$/, '');
+    const baseApi = resolveBackendApiBase(config);
     if (method === 'post') {
       let remoteCreated = null;
       try {
@@ -720,7 +734,7 @@ export async function demoMockAdapter(config) {
       data = limit > 0 ? merged.slice(0, limit) : merged;
     }
   } else if (path.match(/^\/orders\/[^/]+\/[^/]+$/)) {
-    const baseApi = (config.baseURL || '/api').replace(/\/$/, '');
+    const baseApi = resolveBackendApiBase(config);
     const orderId = path.split('/').pop();
     let orders = loadOrders();
     if (method === 'put' || method === 'patch') {
