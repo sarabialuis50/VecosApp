@@ -2226,7 +2226,7 @@ export default function DemoRestaurante() {
                                 )}
                             </div>
 
-                            <div className="p-4 sm:p-6 pb-6 sm:pb-6 border-t mt-auto bg-white/95 backdrop-blur-md shrink-0">
+                            <div className="px-4 py-3.5 sm:px-6 sm:py-5 pb-6 sm:pb-6 border-t mt-auto bg-white/95 backdrop-blur-md shrink-0">
                                 {step !== 'success' ? (
                                     <>
                                         {step === 'checkout' && Object.keys(checkoutErrors).some(k => !!checkoutErrors[k]) && (
@@ -2237,7 +2237,7 @@ export default function DemoRestaurante() {
                                         )}
                                         <button
                                             onClick={cart.length === 0 ? resetAll : handleConfirmOrder}
-                                            className="w-full h-13 sm:h-14 bg-[#C86414] hover:bg-[#a9520e] text-white rounded-2xl font-black text-base sm:text-lg shadow-xl shadow-[#C86414]/20 active:scale-95 transition-all flex items-center justify-center gap-2"
+                                            className="w-full h-14 sm:h-16 py-4 bg-[#C86414] hover:bg-[#a9520e] text-white rounded-2xl font-black text-base sm:text-lg shadow-xl shadow-[#C86414]/25 active:scale-95 transition-all flex items-center justify-center gap-2.5"
                                         >
                                             {step === 'cart' ? (cart.length === 0 ? 'Ver menu para hacer pedido' : 'Continuar Compra') : 'Confirmar Pedido'}
                                             {cart.length > 0 && <Send className="w-4 h-4 sm:w-5 sm:h-5" />}
@@ -2249,7 +2249,7 @@ export default function DemoRestaurante() {
                                 ) : (
                                     <button
                                         onClick={resetAll}
-                                        className="w-full h-13 sm:h-14 bg-gray-900 text-white rounded-2xl font-black text-base sm:text-lg shadow-xl hover:scale-[1.02] active:scale-95 transition-all"
+                                        className="w-full h-14 sm:h-16 py-4 bg-gray-900 text-white rounded-2xl font-black text-base sm:text-lg shadow-xl hover:scale-[1.02] active:scale-95 transition-all"
                                     >
                                         Volver al Menú
                                     </button>
@@ -2567,7 +2567,7 @@ export default function DemoRestaurante() {
                                         <Button
                                             type="button"
                                             onClick={addToCartAndConfirm}
-                                            className="flex-1 min-w-0 h-13 sm:h-14 md:h-16 bg-[#C86414] hover:bg-[#a9520e] text-white rounded-2xl font-black shadow-xl shadow-[#C86414]/25 flex items-center justify-between px-3.5 sm:px-6 group transition-all"
+                                            className="flex-1 min-w-0 h-14 sm:h-16 py-3.5 sm:py-4 bg-[#C86414] hover:bg-[#a9520e] text-white rounded-2xl font-black shadow-xl shadow-[#C86414]/25 flex items-center justify-between px-3.5 sm:px-6 group transition-all"
                                         >
                                             <div className="flex flex-col items-start leading-tight min-w-0 pr-2">
                                                 <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-white/80 font-bold">Agregar</span>
