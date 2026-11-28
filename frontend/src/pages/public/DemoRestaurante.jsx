@@ -1245,7 +1245,7 @@ export default function DemoRestaurante() {
                                         </div>
                                     </div>
                                 ) : (
-                                    <div className="grid grid-cols-2 gap-1 w-full">
+                                    <div className="flex flex-col sm:grid sm:grid-cols-2 gap-1.5 w-full">
                                         {sizeOptions.map((opt, idx) => (
                                             <button
                                                 key={idx}
@@ -1254,14 +1254,14 @@ export default function DemoRestaurante() {
                                                     e.stopPropagation();
                                                     handleProductClick(product, opt);
                                                 }}
-                                                className="group/opt flex items-center gap-1 px-1.5 py-1 md:px-2 md:py-1.5 rounded-lg bg-[#181615] hover:bg-[#C86414]/20 border border-white/20 hover:border-[#C86414] transition-all text-left w-full min-w-0"
+                                                className="group/opt flex items-center gap-1.5 px-2 py-1 md:px-2.5 md:py-1.5 rounded-lg bg-[#181615] hover:bg-[#C86414]/20 border border-white/20 hover:border-[#C86414] transition-all text-left w-full min-w-0"
                                             >
                                                 <span className="size-2.5 md:size-3 rounded-full border-[1.5px] border-white/55 group-hover/opt:border-[#F59E0B] flex items-center justify-center shrink-0 transition-colors">
                                                     <span className="size-1 md:size-1.5 rounded-full bg-[#F59E0B] opacity-0 group-hover/opt:opacity-100 transition-opacity" />
                                                 </span>
-                                                <span className="text-[8px] md:text-[9.5px] leading-none font-black flex items-center justify-between gap-1 flex-1 min-w-0">
-                                                    <span className="text-[#F59E0B] truncate">{opt.nombre}</span>
-                                                    <span className="text-[#FBF9F5] shrink-0">{formatCurrency(opt.precio).replace(/\s+/g, '')}</span>
+                                                <span className="text-[9px] md:text-[10px] leading-none font-black flex items-center justify-between gap-2 flex-1 min-w-0">
+                                                    <span className="text-[#F59E0B] font-bold whitespace-nowrap">{opt.nombre}</span>
+                                                    <span className="text-[#FBF9F5] font-black shrink-0 whitespace-nowrap">{formatCurrency(opt.precio)}</span>
                                                 </span>
                                             </button>
                                         ))}
