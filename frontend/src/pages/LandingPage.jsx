@@ -44,10 +44,20 @@ import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import confetti from 'canvas-confetti';
 import { FaWhatsapp } from 'react-icons/fa';
+import axios from 'axios';
 import LandingAgent from '@/components/LandingAgent';
 import { registerRealOrder } from '@/utils/demoMockAdapter';
 
 const BUSINESS_SLUG = 'vecos';
+const RAW_API =
+  (import.meta.env &&
+    (import.meta.env.VITE_API_URL ||
+      import.meta.env.VITE_BACKEND_URL ||
+      import.meta.env.REACT_APP_BACKEND_URL)) ||
+  (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com'
+    ? 'https://vecosapp.onrender.com/api'
+    : '');
+const API_BASE = RAW_API ? (RAW_API.endsWith('/api') ? RAW_API : `${RAW_API.replace(/\/+$/, '')}/api`) : '/api';
 
 const MENU_CATEGORIES = [
   {
@@ -351,31 +361,57 @@ export default function LandingPage() {
     setIsCartOpen(true);
   };
 
-  const handleCheckoutSubmit = (e) => {
+  const handleCheckoutSubmit = async (e) => {
     e.preventDefault();
-    const orderNum = `VEC-${Math.floor(1000 + Math.random() * 9000)}`;
+    let orderNum = `VEC-${Math.floor(1000 + Math.random() * 9000)}`;
     const isMesa = checkoutForm.deliveryType === 'mesa';
     const isPickup = checkoutForm.deliveryType === 'recoger';
+    const mappedTipo = isMesa ? 'mesa' : isPickup ? 'takeaway' : 'delivery';
+    const orderItems = cart.map((item) => ({
+      nombre: item.nombre,
+      cantidad: item.qty,
+      precio_unitario: item.precio,
+      notas: item.notes || '',
+    }));
+
+    let backendId = null;
+    let backendSeq = null;
     try {
-      registerRealOrder({
-        id: orderNum,
-        numero_orden: orderNum,
+      const apiRes = await axios.post(`${API_BASE}/orders/${BUSINESS_SLUG}`, {
+        items: orderItems,
         cliente_nombre: checkoutForm.name?.trim() || 'Cliente Web',
         cliente_telefono: checkoutForm.phone?.trim() || '',
-        tipo: isMesa ? 'mesa' : isPickup ? 'takeaway' : 'delivery',
-        tipo_pedido: isMesa ? 'mesa' : isPickup ? 'takeaway' : 'delivery',
+        tipo: mappedTipo,
+        metodo_pago: checkoutForm.payment || 'efectivo',
+        direccion: !isMesa && !isPickup ? (checkoutForm.address?.trim() || null) : null,
+        mesa_numero: isMesa ? parseInt(String(checkoutForm.address || '1').replace(/\D/g, '') || '1', 10) : null,
+        costo_envio: 0,
+      });
+      if (apiRes.data?.id) backendId = String(apiRes.data.id);
+      if (apiRes.data?.numero_secuencial) {
+        backendSeq = apiRes.data.numero_secuencial;
+        orderNum = `VEC-${backendSeq}`;
+      }
+    } catch (apiErr) {
+      console.warn('Error enviando pedido Landing a backend:', apiErr);
+    }
+
+    try {
+      registerRealOrder({
+        id: backendId || orderNum,
+        numero_orden: orderNum,
+        numero_secuencial: backendSeq,
+        cliente_nombre: checkoutForm.name?.trim() || 'Cliente Web',
+        cliente_telefono: checkoutForm.phone?.trim() || '',
+        tipo: mappedTipo,
+        tipo_pedido: mappedTipo,
         tipo_servicio: isMesa ? 'mesa' : isPickup ? 'recoger' : 'domicilio',
         direccion: !isMesa && !isPickup ? (checkoutForm.address?.trim() || '') : '',
         mesa_numero: isMesa ? (checkoutForm.address?.trim() || '1') : null,
         estado: 'pendiente',
         total: cartTotal,
         metodo_pago: checkoutForm.payment || 'efectivo',
-        items: cart.map((item) => ({
-          nombre: item.nombre,
-          cantidad: item.qty,
-          precio_unitario: item.precio,
-          notas: item.notes || '',
-        })),
+        items: orderItems,
       });
     } catch (err) {
       console.warn('Error registrando pedido desde Landing:', err);
@@ -417,11 +453,41 @@ export default function LandingPage() {
   };
 
   const handleWhatsAppOrder = async () => {
-    const orderNum = `VEC-${Math.floor(1000 + Math.random() * 9000)}`;
+    let orderNum = `VEC-${Math.floor(1000 + Math.random() * 9000)}`;
+    const notesText = `Sopa: ${selectedSoup} | Proteína: ${selectedProtein} | Acompañamientos: ${selectedSides.join(' + ')} | Bebida: ${selectedDrink}`;
+    const orderItems = [
+      {
+        nombre: `Almuerzo del Día (${selectedProtein})`,
+        cantidad: 1,
+        precio_unitario: 18500,
+        notas: `Sopa: ${selectedSoup}, Acompañamientos: ${selectedSides.join(' + ')}, Bebida: ${selectedDrink}`,
+      },
+    ];
+    let backendId = null;
+    let backendSeq = null;
+    try {
+      const apiRes = await axios.post(`${API_BASE}/orders/${BUSINESS_SLUG}`, {
+        items: orderItems,
+        cliente_nombre: 'Pedido Web (Almuerzo del Día)',
+        cliente_telefono: '',
+        tipo: 'delivery',
+        metodo_pago: 'efectivo',
+        notas: notesText,
+        costo_envio: 0,
+      });
+      if (apiRes.data?.id) backendId = String(apiRes.data.id);
+      if (apiRes.data?.numero_secuencial) {
+        backendSeq = apiRes.data.numero_secuencial;
+        orderNum = `VEC-${backendSeq}`;
+      }
+    } catch (apiErr) {
+      console.warn('Error enviando Almuerzo del Día a backend:', apiErr);
+    }
     try {
       registerRealOrder({
-        id: orderNum,
+        id: backendId || orderNum,
         numero_orden: orderNum,
+        numero_secuencial: backendSeq,
         cliente_nombre: 'Pedido Web (Almuerzo del Día)',
         cliente_telefono: '',
         tipo: 'delivery',
@@ -430,15 +496,8 @@ export default function LandingPage() {
         estado: 'pendiente',
         total: 18500,
         metodo_pago: 'efectivo',
-        notas: `Sopa: ${selectedSoup} | Proteína: ${selectedProtein} | Acompañamientos: ${selectedSides.join(' + ')} | Bebida: ${selectedDrink}`,
-        items: [
-          {
-            nombre: `Almuerzo del Día (${selectedProtein})`,
-            cantidad: 1,
-            precio_unitario: 18500,
-            notas: `Sopa: ${selectedSoup}, Acompañamientos: ${selectedSides.join(' + ')}, Bebida: ${selectedDrink}`,
-          },
-        ],
+        notas: notesText,
+        items: orderItems,
       });
     } catch (err) {
       console.warn('No se pudo registrar orden en cocina:', err);

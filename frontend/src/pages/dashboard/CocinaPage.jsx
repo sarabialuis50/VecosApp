@@ -45,7 +45,8 @@ export default function CocinaPage() {
       if (isManual) setRefreshing(true);
       const params = kitchenType ? { kitchen_type: kitchenType } : {};
       const response = await api().get(`/orders/${slug}/active`, { params });
-      const incomingOrders = Array.isArray(response.data) ? response.data : [];
+      const rawIncoming = Array.isArray(response.data) ? response.data : [];
+      const incomingOrders = rawIncoming.filter(o => !(o.tipo === 'delivery' && o.estado === 'listo'));
       const incomingIds = new Set(incomingOrders.map(o => o.id));
       if (!isFirstLoadRef.current) {
         const newPendingOrders = incomingOrders.filter(o =>
