@@ -1708,7 +1708,7 @@ export default function DemoRestaurante() {
 
                             <div className="p-4 sm:p-6 border-b flex items-center justify-between shrink-0">
                                 <div>
-                                    <h2 className="text-xl sm:text-2xl font-black text-gray-900">{step === 'cart' ? 'Tu Pedido' : (step === 'checkout' ? 'Finalizar Pedido' : '¡Pedido Éxito!')}</h2>
+                                    <h2 className="text-xl sm:text-2xl font-black text-gray-900">{step === 'cart' ? 'Tu Pedido' : (step === 'checkout' ? 'Finalizar Pedido' : '¡Pedido Confirmado!')}</h2>
                                     {step !== 'success' && <p className="text-[10px] sm:text-xs font-bold text-[#665E57] uppercase tracking-wider">{cartCount} productos seleccionados</p>}
                                 </div>
                                 <button onClick={resetAll} className="p-1.5 sm:p-2 border border-[#181615] text-[#181615] hover:bg-gray-100 rounded-full transition-colors"><X className="w-5 h-5" /></button>
@@ -2233,15 +2233,24 @@ export default function DemoRestaurante() {
                                 )}
 
                                 {step === 'success' && (
-                                    <div className="h-full flex flex-col items-center justify-center text-center px-4">
-                                        <div className="size-24 bg-[#C86414] rounded-full flex items-center justify-center mb-6 shadow-2xl shadow-[#C86414]/40 scale-110">
-                                            <ChefHat className="w-12 h-12 text-white" />
+                                    <div className="min-h-full flex flex-col items-center justify-start text-center px-2 sm:px-4 pt-2 pb-4">
+                                        <div className="relative mb-4 shrink-0">
+                                            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-[3px] border-[#C86414] bg-[#181615] shadow-xl shadow-[#C86414]/25 flex items-center justify-center">
+                                                <img
+                                                    src={businessLogo || '/images/vecos-logo.jpg'}
+                                                    alt="Veco's Restaurante"
+                                                    className="w-full h-full object-cover rounded-full"
+                                                />
+                                            </div>
+                                            <div className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#22C55E] border-2 border-white flex items-center justify-center shadow-md">
+                                                <CheckCircle2 className="w-4 h-4 text-white" />
+                                            </div>
                                         </div>
-                                        <h3 className="text-3xl font-black text-gray-900 mb-3 tracking-tighter">¡Pedido Recibido!</h3>
-                                        <p className="text-gray-500 font-medium mb-6 leading-relaxed text-sm">
+                                        <h3 className="text-2xl sm:text-3xl font-black text-gray-900 mb-2 tracking-tight">¡Pedido Recibido!</h3>
+                                        <p className="text-gray-500 font-medium mb-5 leading-relaxed text-xs sm:text-sm max-w-xs">
                                             Tu pedido fue enviado a cocina de <span className="text-[#C86414] font-bold">Veco&apos;s Restaurante</span>. Te confirmaremos por WhatsApp al instante.
                                         </p>
-                                        <div className="w-full p-4 bg-gray-50 rounded-2xl border border-gray-100 mb-8 space-y-2 text-left">
+                                        <div className="w-full p-3.5 sm:p-4 bg-gray-50 rounded-2xl border border-gray-100 mb-5 space-y-2 text-left">
                                             <div className="flex justify-between text-xs font-bold"><span>Cliente</span><span className="text-gray-900">{checkoutData.nombre}</span></div>
                                             <div className="flex justify-between text-xs font-bold"><span>Orden #</span><span className="text-gray-900">{lastOrderNumber}</span></div>
                                             <div className="flex justify-between text-xs font-bold">
