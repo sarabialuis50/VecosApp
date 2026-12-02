@@ -1012,9 +1012,43 @@ async def update_business(slug: str, data: Dict[str, Any], business: Business = 
         'cocinas_duales_activo'
     ]
     update_data = {k: v for k, v in data.items() if k in allowed_fields}
+
+    # Sanitize numeric fields so empty strings never break Postgres float/numeric columns
+    for num_field in ('precio_km', 'costo_minimo_domicilio'):
+        if num_field in update_data:
+            val = update_data[num_field]
+            if val is None or val == '':
+                update_data[num_field] = 0.0
+            else:
+                try:
+                    update_data[num_field] = float(val)
+                except (ValueError, TypeError):
+                    update_data[num_field] = 0.0
+
+    for opt_num in ('promo_precio', 'lat', 'lng'):
+        if opt_num in update_data:
+            val = update_data[opt_num]
+            if val is None or val == '':
+                update_data[opt_num] = None
+            else:
+                try:
+                    update_data[opt_num] = float(val)
+                except (ValueError, TypeError):
+                    update_data[opt_num] = None
+
     update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
     
-    response = supabase.table('negocios').update(update_data).eq('id', business.id).execute()
+    try:
+        response = supabase.table('negocios').update(update_data).eq('id', target_business['id']).execute()
+    except Exception as upd_err:
+        logger.warning(f"Initial negocios update failed ({upd_err}), retrying without updated_at")
+        update_data.pop('updated_at', None)
+        try:
+            response = supabase.table('negocios').update(update_data).eq('id', target_business['id']).execute()
+        except Exception as upd_err2:
+            logger.error(f"Error updating business {slug}: {upd_err2}")
+            raise HTTPException(status_code=500, detail=f"Error al actualizar negocio: {str(upd_err2)}")
+
     if not response.data:
         raise HTTPException(status_code=404, detail="Error al actualizar")
     
@@ -1482,26 +1516,29 @@ async def get_menu_items(slug: str):
 
     # 2. Obtener todos los sede_products activos para esta sede,
     #    con JOIN implícito a global_products y su categoría
+    sp_data = []
     try:
         sp_res = supabase.table('sede_products').select(
             'id, activo, disponible, precio_local, config_adicional, '
             'global_products(id, nombre, descripcion, imagen, precio_base, category_id, '
             'global_categories(id, nombre))'
         ).eq('sede_id', sede_id).eq('activo', True).execute()
+        sp_data = sp_res.data or []
     except Exception as e:
-        logger.error(f"Error fetching sede menu for slug '{slug}': {e}")
-        raise HTTPException(status_code=500, detail="Error al obtener el menú de la sede")
+        logger.warning(f"sede_products unavailable for slug '{slug}', falling back to legacy menu_items: {e}")
 
-    if not sp_res.data:
-        # Si no hay sede_products configurados aún, intentar fallback a menu_items clásico
-        # para mantener compatibilidad con sedes que aún no han migrado
-        logger.warning(f"No sede_products found for sede {sede_id} (slug: {slug}). Falling back to legacy menu_items.")
-        legacy_res = supabase.table('menu_items').select('*').eq('negocio_id', sede_id).order('created_at', desc=True).execute()
-        return [MenuItem(**item) for item in legacy_res.data]
+    if not sp_data:
+        # Fallback a menu_items clásico o lista vacía si aún no hay registros
+        try:
+            legacy_res = supabase.table('menu_items').select('*').eq('negocio_id', sede_id).order('created_at', desc=True).execute()
+            return [MenuItem(**item) for item in (legacy_res.data or [])]
+        except Exception as legacy_err:
+            logger.warning(f"Legacy menu_items fallback also unavailable for slug '{slug}': {legacy_err}")
+            return []
 
     # 3. Mapear cada fila al DTO de respuesta SedeMenuItemResponse
     items: List[SedeMenuItemResponse] = []
-    for row in sp_res.data:
+    for row in sp_data:
         gp = row.get('global_products') or {}
         cat = gp.get('global_categories') or {}
         config = row.get('config_adicional') or {}

@@ -369,11 +369,28 @@ const ConfiguracionPage = () => {
 
         setUploadingQrMethod(methodKey);
 
-        // Immediate local preview & demo fallback
+        // Immediate local preview & lightweight compressed fallback (never bloat payload)
         const reader = new FileReader();
         reader.onload = (event) => {
-            const dataUrl = event.target.result;
-            updatePaymentDetail(methodKey, 'qr_url', dataUrl);
+            const rawDataUrl = event.target.result;
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const maxDim = 480;
+                    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(img.width * scale));
+                    canvas.height = Math.max(1, Math.round(img.height * scale));
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    const compressed = canvas.toDataURL('image/jpeg', 0.8);
+                    updatePaymentDetail(methodKey, 'qr_url', compressed);
+                } catch {
+                    updatePaymentDetail(methodKey, 'qr_url', rawDataUrl);
+                }
+            };
+            img.onerror = () => updatePaymentDetail(methodKey, 'qr_url', rawDataUrl);
+            img.src = rawDataUrl;
         };
         reader.readAsDataURL(file);
 
@@ -442,13 +459,14 @@ const ConfiguracionPage = () => {
     const fetchCatalog = async () => {
         try {
             const [productsRes, categoriesRes, tagsRes] = await Promise.all([
-                api().get(`/menu-items/${slug}`),
-                api().get(`/categories/${slug}`).catch(() => ({ data: defaultCategories })),
-                api().get(`/tags/${slug}`).catch(() => ({ data: [] }))
+                api().get(`/menu-items/${currentSlug}`).catch(() => ({ data: [] })),
+                api().get(`/categories/${currentSlug}`).catch(() => ({ data: defaultCategories })),
+                api().get(`/tags/${currentSlug}`).catch(() => ({ data: [] }))
             ]);
 
+            const rawProducts = Array.isArray(productsRes.data) ? productsRes.data : [];
             // Map new structure to existing UI structure if names differ
-            const mappedProducts = productsRes.data.map(p => ({
+            const mappedProducts = rawProducts.map(p => ({
                 ...p,
                 nombre: p.name || p.nombre,
                 descripcion: p.description || p.descripcion,
@@ -459,13 +477,16 @@ const ConfiguracionPage = () => {
                 destacado: p.is_recommended ?? p.destacado
             }));
 
+            const rawCategories = Array.isArray(categoriesRes.data) && categoriesRes.data.length > 0 ? categoriesRes.data : defaultCategories;
+            const rawTags = Array.isArray(tagsRes.data) ? tagsRes.data : [];
+
             setProducts(mappedProducts);
-            setCategories(categoriesRes.data.length > 0 ? categoriesRes.data : defaultCategories);
-            setTags(tagsRes.data);
-            return { products: mappedProducts, categories: categoriesRes.data, tags: tagsRes.data };
+            setCategories(rawCategories);
+            setTags(rawTags);
+            return { products: mappedProducts, categories: rawCategories, tags: rawTags };
         } catch (error) {
-            console.error('Error loading catalog:', error);
-            toast.error('Error al actualizar catálogo');
+            console.warn('Catalog sync warning:', error);
+            return { products: [], categories: defaultCategories, tags: [] };
         }
     };
 
@@ -618,21 +639,40 @@ const ConfiguracionPage = () => {
                 localStorage.setItem('vecos_icopor_price', String(icoporVal));
             } catch (e) {}
 
-            const response = await api().put(`/business/${currentSlug}`, businessData);
+            const sanitizedPayload = {
+                ...businessData,
+                precio_km: businessData.precio_km === '' || businessData.precio_km === null || businessData.precio_km === undefined
+                    ? 0
+                    : Number(businessData.precio_km) || 0,
+                costo_minimo_domicilio: businessData.costo_minimo_domicilio === '' || businessData.costo_minimo_domicilio === null || businessData.costo_minimo_domicilio === undefined
+                    ? 0
+                    : Number(businessData.costo_minimo_domicilio) || 0,
+                promo_precio: businessData.promo_precio === '' || businessData.promo_precio === null || businessData.promo_precio === undefined
+                    ? null
+                    : (Number(businessData.promo_precio) || null),
+                metodos_entrega: normalizedEntrega(businessData.metodos_entrega),
+                metodos_pago: normalizedPago(businessData.metodos_pago),
+                datos_pago: normalizeDatosPago(businessData.datos_pago),
+            };
+
+            const response = await api().put(`/business/${currentSlug}`, sanitizedPayload);
+            const savedData = response?.data && typeof response.data === 'object' ? response.data : sanitizedPayload;
 
             const dataWithNormalizedMethods = {
-                ...response.data,
+                ...savedData,
                 precio_icopor: Math.max(0, Number(businessData.precio_icopor) || 0),
-                metodos_entrega: normalizedEntrega(response.data.metodos_entrega),
-                metodos_pago: normalizedPago(response.data.metodos_pago),
-                datos_pago: normalizeDatosPago(response.data.datos_pago || businessData.datos_pago)
+                metodos_entrega: normalizedEntrega(savedData.metodos_entrega || sanitizedPayload.metodos_entrega),
+                metodos_pago: normalizedPago(savedData.metodos_pago || sanitizedPayload.metodos_pago),
+                datos_pago: normalizeDatosPago(savedData.datos_pago || sanitizedPayload.datos_pago)
             };
 
             setBusinessData(dataWithNormalizedMethods);
             setOriginalData(dataWithNormalizedMethods);
-            toast.success('Configuración general guardada');
+            toast.success('Configuración guardada correctamente');
         } catch (error) {
-            toast.error('Error al guardar cambios');
+            console.error('Error al guardar configuración:', error);
+            const detail = error?.response?.data?.detail;
+            toast.error(typeof detail === 'string' ? detail : 'Error al guardar cambios');
         } finally {
             setSaving(false);
         }
@@ -1131,7 +1171,7 @@ const ConfiguracionPage = () => {
                 <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 px-2">
                     <div className="space-y-1 text-center md:text-left">
                         <h1 className="text-3xl font-black text-gray-900 tracking-tight">Configuración</h1>
-                        <p className="text-[#618972] mt-2">Gestiona la logística y los ajustes operativos de Fogón & Mesa.</p>
+                        <p className="text-[#618972] mt-2">Gestiona la logística y los ajustes operativos de Veco&apos;s Restaurante.</p>
                     </div>
                 </div>
 
