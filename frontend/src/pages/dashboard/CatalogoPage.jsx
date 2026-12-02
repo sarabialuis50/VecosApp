@@ -483,8 +483,13 @@ export default function CatalogoPage() {
       try {
         const response = await api().get(`/products/${slug}`);
         const raw = Array.isArray(response.data) ? response.data : [];
+        const LEGACY_FOGON_CATS = new Set(['ejecutivos del día', 'cazuelas & olla', 'parrilla & bowls', 'bebidas & postres']);
         const validRemote = raw
-          .filter(p => p && (p.nombre || p.name) && (p.nombre || p.name) !== 'Sin Nombre')
+          .filter(p => {
+            if (!p || !(p.nombre || p.name) || (p.nombre || p.name) === 'Sin Nombre') return false;
+            const catLower = String(typeof p.categoria === 'object' ? p.categoria?.nombre : (p.categoria || p.category || '')).trim().toLowerCase();
+            return !LEGACY_FOGON_CATS.has(catLower);
+          })
           .map(normalizeCatalogProduct);
 
         if (validRemote.length > 0) {
