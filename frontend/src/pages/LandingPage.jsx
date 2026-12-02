@@ -43,7 +43,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import confetti from 'canvas-confetti';
-import { FaWhatsapp } from 'react-icons/fa';
+import { FaWhatsapp, FaInstagram, FaFacebookF, FaTiktok } from 'react-icons/fa';
 import axios from 'axios';
 import LandingAgent from '@/components/LandingAgent';
 import { registerRealOrder } from '@/utils/demoMockAdapter';
@@ -273,6 +273,62 @@ export default function LandingPage() {
 
   const [activeCategory, setActiveCategory] = useState('ejecutivos');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Redes sociales sincronizadas desde Ajuste Perfil (/perfil) y Supabase
+  const [socialLinks, setSocialLinks] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('vecos_social_links') || 'null');
+      if (saved && typeof saved === 'object') {
+        return {
+          whatsapp: saved.whatsapp || '573017810256',
+          instagram_url: saved.instagram_url || '',
+          facebook_url: saved.facebook_url || '',
+          tiktok_url: saved.tiktok_url || '',
+        };
+      }
+    } catch {}
+    return { whatsapp: '573017810256', instagram_url: '', facebook_url: '', tiktok_url: '' };
+  });
+
+  useEffect(() => {
+    const syncSocials = async () => {
+      try {
+        const res = await axios.get(`${API_BASE}/business/${BUSINESS_SLUG}`);
+        if (res.data && typeof res.data === 'object') {
+          const next = {
+            whatsapp: (res.data.whatsapp || res.data.telefono || '573017810256').trim(),
+            instagram_url: (res.data.instagram_url || '').trim(),
+            facebook_url: (res.data.facebook_url || '').trim(),
+            tiktok_url: (res.data.tiktok_url || '').trim(),
+          };
+          setSocialLinks(next);
+          try { localStorage.setItem('vecos_social_links', JSON.stringify(next)); } catch {}
+        }
+      } catch {}
+    };
+    const syncFromStorage = () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem('vecos_social_links') || 'null');
+        if (saved && typeof saved === 'object') {
+          setSocialLinks({
+            whatsapp: saved.whatsapp || '573017810256',
+            instagram_url: saved.instagram_url || '',
+            facebook_url: saved.facebook_url || '',
+            tiktok_url: saved.tiktok_url || '',
+          });
+        }
+      } catch {}
+    };
+    syncSocials();
+    window.addEventListener('storage', syncFromStorage);
+    return () => window.removeEventListener('storage', syncFromStorage);
+  }, []);
+
+  const normalizeExternalUrl = (raw) => {
+    if (!raw || !String(raw).trim()) return '';
+    const trimmed = String(raw).trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  };
 
   // Interactive Lunch Builder State
   const [selectedSoup, setSelectedSoup] = useState(DAILY_BUILDER.sopas[0]);
@@ -1249,7 +1305,7 @@ export default function LandingPage() {
 
       {/* SINGLE-BUSINESS FOOTER */}
       <footer className="bg-[#12100F] text-[#9A9086] py-10 px-4 border-t border-white/10">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-xs md:pr-14">
           <div className="flex items-center gap-2.5">
             <span
               className="text-base font-bold text-[#FBF9F5]"
@@ -1260,7 +1316,68 @@ export default function LandingPage() {
             <span>· Sabor que te encanta</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-6">
+          {/* Redes Sociales Oficiales (sincronizadas desde Ajuste Perfil) */}
+          {(() => {
+            const cleanWa = String(socialLinks.whatsapp || '').replace(/\D/g, '');
+            const waHref = cleanWa ? `https://wa.me/${cleanWa.startsWith('57') ? cleanWa : `57${cleanWa}`}` : '';
+            const igHref = normalizeExternalUrl(socialLinks.instagram_url);
+            const fbHref = normalizeExternalUrl(socialLinks.facebook_url);
+            const ttHref = normalizeExternalUrl(socialLinks.tiktok_url);
+            return (
+              <div className="flex items-center gap-2.5">
+                {waHref && (
+                  <a
+                    href={waHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="WhatsApp de Veco's Restaurante"
+                    aria-label="WhatsApp"
+                    className="w-9 h-9 rounded-full bg-white/5 border border-white/10 text-[#C9C1B8] hover:bg-[#25D366] hover:border-[#25D366] hover:text-white flex items-center justify-center transition-all hover:scale-110"
+                  >
+                    <FaWhatsapp className="w-4 h-4" />
+                  </a>
+                )}
+                {igHref && (
+                  <a
+                    href={igHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Instagram de Veco's Restaurante"
+                    aria-label="Instagram"
+                    className="w-9 h-9 rounded-full bg-white/5 border border-white/10 text-[#C9C1B8] hover:bg-gradient-to-tr hover:from-[#F58529] hover:via-[#DD2A7B] hover:to-[#8134AF] hover:border-transparent hover:text-white flex items-center justify-center transition-all hover:scale-110"
+                  >
+                    <FaInstagram className="w-4 h-4" />
+                  </a>
+                )}
+                {fbHref && (
+                  <a
+                    href={fbHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Facebook de Veco's Restaurante"
+                    aria-label="Facebook"
+                    className="w-9 h-9 rounded-full bg-white/5 border border-white/10 text-[#C9C1B8] hover:bg-[#1877F2] hover:border-[#1877F2] hover:text-white flex items-center justify-center transition-all hover:scale-110"
+                  >
+                    <FaFacebookF className="w-4 h-4" />
+                  </a>
+                )}
+                {ttHref && (
+                  <a
+                    href={ttHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="TikTok de Veco's Restaurante"
+                    aria-label="TikTok"
+                    className="w-9 h-9 rounded-full bg-white/5 border border-white/10 text-[#C9C1B8] hover:bg-black hover:border-white/40 hover:text-white flex items-center justify-center transition-all hover:scale-110"
+                  >
+                    <FaTiktok className="w-4 h-4" />
+                  </a>
+                )}
+              </div>
+            );
+          })()}
+
+          <div className="flex flex-wrap items-center justify-center gap-6">
             <button
               onClick={() => setIsAuthModalOpen(true)}
               className="hover:text-white transition-colors inline-flex items-center gap-1"

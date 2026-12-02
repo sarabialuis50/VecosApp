@@ -291,6 +291,15 @@ export default function MiPerfilPage() {
                 localStorage.setItem('fogon_mesa_banner', businessData.banner_url);
                 if (setUser) setUser(prev => ({ ...prev, banner_url: businessData.banner_url }));
             }
+            try {
+                localStorage.setItem('vecos_social_links', JSON.stringify({
+                    whatsapp: (businessData.whatsapp || businessData.telefono || '').trim(),
+                    instagram_url: (businessData.instagram_url || '').trim(),
+                    facebook_url: (businessData.facebook_url || '').trim(),
+                    tiktok_url: (businessData.tiktok_url || '').trim(),
+                }));
+                window.dispatchEvent(new Event('storage'));
+            } catch {}
             await api().put(`/business/${slug}`, businessData);
             toast.success('Perfil actualizado correctamente');
         } catch (error) {
