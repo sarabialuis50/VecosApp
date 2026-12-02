@@ -2527,33 +2527,7 @@ async def create_order(slug: str, data: OrderCreate, background_tasks: Backgroun
             "number": business_data.get('twilio_number')
         } if business_data.get('twilio_sid') else None
 
-        # Validate Plan Limits (Orders)
-        # Count orders for this business in the current month
-        # Get start/end of current month
-        today = datetime.now(timezone.utc)
-        start_month = today.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        
-        count_res = supabase.table('pedidos').select('id', count='exact')\
-            .eq('negocio_id', business_id)\
-            .gte('created_at', start_month.isoformat())\
-            .execute()
-            
-        order_count = count_res.count or 0
-        biz_plan = business_data.get('plan', 'trial') # Default to trial
-        
-        # Plan Limits
-        LIMITS = {
-            'trial': 50,      # Trial limit (optional, user said trial allows functionality but no WA)
-            'impulso': 150,
-            'pro': 450,
-            'elite': 999999,
-            'business': 999999 # Alias for elite
-        }
-        
-        limit = LIMITS.get(biz_plan, 50) # Default to lowest if unknown
-        
-        if order_count >= limit:
-             raise HTTPException(status_code=402, detail=f"Has alcanzado el límite de {limit} pedidos de tu plan {biz_plan}. Actualiza tu plan para seguir vendiendo.")
+        # Restaurante único (Veco's Restaurante): sin límites mensuales de pedidos por plan.
 
         # Calculate total
         subtotal = sum((item.cantidad or 0) * (item.precio_unitario or 0) for item in data.items)
