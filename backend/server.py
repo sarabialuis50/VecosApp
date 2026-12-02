@@ -1278,16 +1278,19 @@ async def get_products(slug: str, categoria: Optional[str] = None):
         # Map menu_items fields back to Product model for compatibility
         products = []
         for item in items:
+            raw_price = item.get("base_price")
+            if raw_price is None:
+                raw_price = item.get("precio")
             p_dict = {
                 "id": item.get("id"),
-                "negocio_id": item.get("negocio_id"),
-                "nombre": item.get("name"),
-                "descripcion": item.get("description"),
-                "precio": float(item.get("base_price", 0)),
-                "categoria": item.get("category"),
-                "imagen": item.get("image_url"),
-                "disponible": item.get("available"),
-                "destacado": item.get("is_recommended", False),
+                "negocio_id": item.get("negocio_id") or business_id,
+                "nombre": item.get("name") or item.get("nombre") or "Sin Nombre",
+                "descripcion": item.get("description") or item.get("descripcion") or "",
+                "precio": float(raw_price or 0),
+                "categoria": item.get("category") or item.get("categoria") or "General",
+                "imagen": item.get("image_url") or item.get("imagen") or item.get("imagen_url"),
+                "disponible": item.get("available") if item.get("available") is not None else item.get("disponible", True),
+                "destacado": bool(item.get("is_recommended") if item.get("is_recommended") is not None else item.get("destacado", False)),
                 "precio_original": float(item.get("precio_original")) if item.get("precio_original") else None,
                 "oferta_porcentaje": item.get("oferta_porcentaje"),
                 "etiqueta": item.get("etiqueta"),
@@ -1299,10 +1302,10 @@ async def get_products(slug: str, categoria: Optional[str] = None):
                 "nutri_carbohidratos": item.get("nutri_carbohidratos"),
                 "nutri_grasa": item.get("nutri_grasa"),
                 "prep_time_minutes": item.get("prep_time_minutes"),
-                "is_vegan": item.get("is_vegan", False),
-                "is_vegetarian": item.get("is_vegetarian", False),
-                "is_gluten_free": item.get("is_gluten_free", False),
-                "is_spicy": item.get("is_spicy", False)
+                "is_vegan": bool(item.get("is_vegan", False)),
+                "is_vegetarian": bool(item.get("is_vegetarian", False)),
+                "is_gluten_free": bool(item.get("is_gluten_free", False)),
+                "is_spicy": bool(item.get("is_spicy", False))
             }
             products.append(Product(**p_dict))
         return products

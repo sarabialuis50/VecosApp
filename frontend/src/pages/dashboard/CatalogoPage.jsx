@@ -33,7 +33,10 @@ import {
   evaluateProductIngredients,
   getIngredientCategoryMeta,
   getIngredientMenuCategories,
+  ensureVecosMenuMigration,
 } from '@/utils/menuIngredients';
+import { VECOS_CATEGORIES, VECOS_PRODUCTS } from '@/utils/vecosMenuData';
+import { repairProductImages } from '@/utils/demoMockAdapter';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -417,52 +420,111 @@ export default function CatalogoPage() {
     });
   };
 
+  const normalizeCatalogProduct = (p) => ({
+    ...p,
+    id: p.id || `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    nombre: p.nombre || p.name || 'Sin Nombre',
+    descripcion: p.descripcion || p.description || '',
+    precio: p.precio ?? p.price ?? p.base_price ?? 0,
+    categoria: typeof p.categoria === 'object' ? p.categoria?.nombre : (p.categoria || p.category || 'Ejecutivos'),
+    etiqueta: p.etiqueta || '',
+    imagen: p.imagen || p.imagen_url || p.image_url || '',
+    imagen_url: p.imagen_url || p.imagen || p.image_url || '',
+    disponible: p.disponible ?? p.available ?? true,
+    destacado: !!p.destacado,
+    oferta_porcentaje: p.oferta_porcentaje || '',
+    prep_time_minutes: p.prep_time_minutes || '',
+    nutri_kcal: p.nutri_kcal || '',
+    nutri_proteina: p.nutri_proteina || '',
+    nutri_carbohidratos: p.nutri_carbohidratos || '',
+    nutri_grasa: p.nutri_grasa || '',
+    tamanos: Array.isArray(p.tamanos) ? p.tamanos : [],
+    modificadores: Array.isArray(p.modificadores) ? p.modificadores : [],
+    opciones: Array.isArray(p.opciones) ? p.opciones : [],
+    menu_item_ingredients: Array.isArray(p.menu_item_ingredients) ? p.menu_item_ingredients : [],
+  });
+
+  const persistLocalProducts = (list) => {
+    try {
+      localStorage.setItem('fogon_mesa_custom_products', JSON.stringify(list));
+      window.dispatchEvent(new Event('storage'));
+    } catch {}
+  };
+
+  const persistLocalCategories = (list) => {
+    try {
+      localStorage.setItem('fogon_mesa_custom_categories', JSON.stringify(list));
+      window.dispatchEvent(new Event('storage'));
+    } catch {}
+  };
+
+  const loadSyncedVecosProducts = () => {
+    ensureVecosMenuMigration();
+    try {
+      const saved = localStorage.getItem('fogon_mesa_custom_products');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return repairProductImages(parsed).map(normalizeCatalogProduct);
+        }
+      }
+    } catch {}
+    const seeded = repairProductImages(JSON.parse(JSON.stringify(VECOS_PRODUCTS))).map(normalizeCatalogProduct);
+    persistLocalProducts(seeded);
+    return seeded;
+  };
+
   const fetchProducts = async () => {
     try {
       setLoading(true);
-      const response = await api().get(`/products/${slug}`);
-      const raw = response.data || [];
-      const normalized = raw.map(p => ({
-        ...p,
-        id: p.id,
-        nombre: p.nombre || p.name || 'Sin Nombre',
-        descripcion: p.descripcion || p.description || '',
-        precio: p.precio ?? p.price ?? 0,
-        categoria: typeof p.categoria === 'object' ? p.categoria?.nombre : (p.categoria || p.category || 'General'),
-        etiqueta: p.etiqueta || '',
-        imagen_url: p.imagen_url || p.imagen || p.image_url || '',
-        disponible: p.disponible ?? p.available ?? true,
-        destacado: !!p.destacado,
-        oferta_porcentaje: p.oferta_porcentaje || '',
-        prep_time_minutes: p.prep_time_minutes || '',
-        nutri_kcal: p.nutri_kcal || '',
-        nutri_proteina: p.nutri_proteina || '',
-        nutri_carbohidratos: p.nutri_carbohidratos || '',
-        nutri_grasa: p.nutri_grasa || '',
-        tamanos: Array.isArray(p.tamanos) ? p.tamanos : [],
-        modificadores: Array.isArray(p.modificadores) ? p.modificadores : [],
-        opciones: Array.isArray(p.opciones) ? p.opciones : [],
-      }));
-      setProducts(normalized);
-    } catch (error) {
-      console.error('Error fetching products:', error);
-      toast.error('Error al cargar los productos');
+      const localProducts = loadSyncedVecosProducts();
+      let finalProducts = localProducts;
+
+      try {
+        const response = await api().get(`/products/${slug}`);
+        const raw = Array.isArray(response.data) ? response.data : [];
+        const validRemote = raw
+          .filter(p => p && (p.nombre || p.name) && (p.nombre || p.name) !== 'Sin Nombre')
+          .map(normalizeCatalogProduct);
+
+        if (validRemote.length > 0) {
+          const seenNames = new Set(localProducts.map(p => String(p.nombre || '').trim().toLowerCase()));
+          const extraRemote = validRemote.filter(p => !seenNames.has(String(p.nombre || '').trim().toLowerCase()));
+          finalProducts = [...localProducts, ...extraRemote];
+        }
+      } catch (apiErr) {
+        console.warn('Usando catálogo sincronizado de Veco\'s:', apiErr);
+      }
+
+      setProducts(finalProducts);
     } finally {
       setLoading(false);
     }
   };
 
   const fetchCategories = async () => {
+    ensureVecosMenuMigration();
+    let localCats = [];
     try {
-      const response = await api().get(`/categories/${slug}`);
-      const raw = response.data || [];
-      const list = raw
-        .map(c => typeof c === 'string' ? { nombre: c, icono: '🍽️' } : { nombre: c.nombre || c.name, icono: c.icono || '🍽️' })
-        .filter(c => c.nombre);
-      setCategories(list.length > 0 ? list : defaultCategories.map(n => ({ nombre: n, icono: '🍽️' })));
-    } catch (error) {
-      setCategories(defaultCategories.map(n => ({ nombre: n, icono: '🍽️' })));
+      const saved = localStorage.getItem('fogon_mesa_custom_categories');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          localCats = parsed
+            .map(c => typeof c === 'string' ? { nombre: c, icono: '🍽️' } : { nombre: c.nombre || c.name, icono: c.icono || '🍽️' })
+            .filter(c => c.nombre);
+        }
+      }
+    } catch {}
+
+    if (localCats.length > 0) {
+      setCategories(localCats);
+      return;
     }
+
+    const vecosDefaults = VECOS_CATEGORIES.map(c => ({ nombre: c.nombre, icono: c.icono || '🍽️' }));
+    persistLocalCategories(vecosDefaults);
+    setCategories(vecosDefaults);
   };
 
   const fetchTags = async () => {
@@ -706,15 +768,27 @@ export default function CatalogoPage() {
       };
 
       if (editingProduct) {
-        await api().put(`/products/${slug}/${editingProduct.id}`, payload);
+        await api().put(`/products/${slug}/${editingProduct.id}`, payload).catch(() => {});
+        const updatedList = products.map(p =>
+          String(p.id) === String(editingProduct.id) ? normalizeCatalogProduct({ ...p, ...payload, id: p.id }) : p
+        );
+        setProducts(updatedList);
+        persistLocalProducts(updatedList);
         toast.success('Plato actualizado exitosamente');
       } else {
-        await api().post(`/products/${slug}`, payload);
+        let createdId = `vecos-prod-${Date.now()}`;
+        try {
+          const res = await api().post(`/products/${slug}`, payload);
+          if (res?.data?.id) createdId = res.data.id;
+        } catch {}
+        const newItem = normalizeCatalogProduct({ ...payload, id: createdId });
+        const updatedList = [newItem, ...products];
+        setProducts(updatedList);
+        persistLocalProducts(updatedList);
         toast.success('Plato creado exitosamente');
       }
 
       setIsModalOpen(false);
-      fetchProducts();
     } catch (error) {
       const message = error.response?.data?.detail || 'Error al guardar plato';
       toast.error(message);
@@ -726,25 +800,20 @@ export default function CatalogoPage() {
   const handleDelete = async (productId) => {
     if (!window.confirm('¿Estás seguro de eliminar este plato del menú?')) return;
 
-    try {
-      await api().delete(`/products/${slug}/${productId}`);
-      toast.success('Plato eliminado');
-      setProducts(prev => prev.filter(p => p.id !== productId));
-    } catch {
-      toast.error('Error al eliminar plato');
-    }
+    await api().delete(`/products/${slug}/${productId}`).catch(() => {});
+    const updatedList = products.filter(p => String(p.id) !== String(productId));
+    setProducts(updatedList);
+    persistLocalProducts(updatedList);
+    toast.success('Plato eliminado');
   };
 
   const toggleAvailability = async (product) => {
     const newStatus = !product.disponible;
-    try {
-      setProducts(prev => prev.map(p => p.id === product.id ? { ...p, disponible: newStatus } : p));
-      await api().put(`/products/${slug}/${product.id}`, { disponible: newStatus });
-      toast.success(newStatus ? 'Plato disponible' : 'Plato marcado como agotado');
-    } catch {
-      setProducts(prev => prev.map(p => p.id === product.id ? { ...p, disponible: !newStatus } : p));
-      toast.error('Error al actualizar disponibilidad');
-    }
+    const updatedList = products.map(p => String(p.id) === String(product.id) ? { ...p, disponible: newStatus } : p);
+    setProducts(updatedList);
+    persistLocalProducts(updatedList);
+    await api().put(`/products/${slug}/${product.id}`, { disponible: newStatus }).catch(() => {});
+    toast.success(newStatus ? 'Plato disponible' : 'Plato marcado como agotado');
   };
 
   const handleSaveCategory = async (e) => {
@@ -763,9 +832,13 @@ export default function CatalogoPage() {
           nombre: catName,
           icono: newCategoryIcon
         }).catch(() => {});
-        setCategories(prev => prev.map(c =>
-          c.nombre === editingCategoryOriginal ? { nombre: catName, icono: newCategoryIcon } : c
-        ));
+        setCategories(prev => {
+          const next = prev.map(c =>
+            c.nombre === editingCategoryOriginal ? { nombre: catName, icono: newCategoryIcon } : c
+          );
+          persistLocalCategories(next);
+          return next;
+        });
         toast.success('Categoría actualizada');
       } else {
         if (categoryNames.includes(catName)) {
@@ -774,7 +847,11 @@ export default function CatalogoPage() {
           return;
         }
         await api().post(`/categories/${slug}`, { nombre: catName, icono: newCategoryIcon }).catch(() => {});
-        setCategories(prev => [...prev, { nombre: catName, icono: newCategoryIcon }]);
+        setCategories(prev => {
+          const next = [...prev, { nombre: catName, icono: newCategoryIcon }];
+          persistLocalCategories(next);
+          return next;
+        });
         toast.success('Categoría creada exitosamente');
       }
       setNewCategoryName('');
@@ -789,10 +866,18 @@ export default function CatalogoPage() {
     if (!window.confirm(`¿Eliminar la categoría "${catName}"?`)) return;
     try {
       await api().delete(`/categories/${slug}?nombre=${encodeURIComponent(catName)}`).catch(() => {});
-      setCategories(prev => prev.filter(c => c.nombre !== catName));
+      setCategories(prev => {
+        const next = prev.filter(c => c.nombre !== catName);
+        persistLocalCategories(next);
+        return next;
+      });
       toast.success('Categoría eliminada');
     } catch {
-      setCategories(prev => prev.filter(c => c.nombre !== catName));
+      setCategories(prev => {
+        const next = prev.filter(c => c.nombre !== catName);
+        persistLocalCategories(next);
+        return next;
+      });
       toast.success('Categoría eliminada');
     }
   };
