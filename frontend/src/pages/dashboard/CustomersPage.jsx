@@ -353,13 +353,10 @@ export default function CustomersPage() {
                                     <Users className="w-20 h-20" />
                                 </div>
                                 <div className="space-y-4">
-                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">TOTAL CLIENTES</p>
+                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">CLIENTES REGISTRADOS</p>
                                     <div className="flex items-end gap-3">
                                         <h2 className="text-4xl font-black text-gray-900">{totalCustomers}</h2>
-                                        <div className="mb-1 flex items-center gap-1 px-2 py-0.5 bg-green-50 rounded-full text-[10px] font-black text-green-600 border border-green-100">
-                                            <TrendingUp className="w-3 h-3" />
-                                            +12%
-                                        </div>
+                                        <div className="mb-1 text-[10px] font-bold text-gray-400">En base de datos</div>
                                     </div>
                                 </div>
                             </CardContent>
@@ -376,10 +373,7 @@ export default function CustomersPage() {
                                     <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">MIEMBROS ACTIVOS</p>
                                     <div className="flex items-end gap-3">
                                         <h2 className="text-4xl font-black text-gray-900">{activeMembers}</h2>
-                                        <div className="mb-1 flex items-center gap-1 px-2 py-0.5 bg-green-50 rounded-full text-[10px] font-black text-green-600 border border-green-100">
-                                            <ArrowUpRight className="w-3 h-3" />
-                                            +5%
-                                        </div>
+                                        <div className="mb-1 text-[10px] font-bold text-gray-400">Con actividad reciente</div>
                                     </div>
                                 </div>
                             </CardContent>
@@ -396,7 +390,7 @@ export default function CustomersPage() {
                                     <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">NUEVOS ESTE MES</p>
                                     <div className="flex items-end gap-3">
                                         <h2 className="text-4xl font-black text-gray-900">{newCustomersThisMonth}</h2>
-                                        <div className="mb-1 text-[10px] font-bold text-gray-400">vs 30 meses ant.</div>
+                                        <div className="mb-1 text-[10px] font-bold text-gray-400">Últimos 30 días</div>
                                     </div>
                                 </div>
                             </CardContent>

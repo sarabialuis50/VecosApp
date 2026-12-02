@@ -18,9 +18,35 @@ import {
     DialogFooter,
 } from "@/components/ui/dialog";
 
+// Tarifas oficiales Meta WhatsApp Business Platform API — Colombia (+57)
+const META_FREE_MONTHLY_QUOTA = 1000;
+const META_TRM_COP = 4150;
+const META_USD_UTILITY = 0.0008;   // Mensajes individuales / utilidad / servicio (~$3-$4 COP)
+const META_USD_MARKETING = 0.0125; // Mensajes de campañas / marketing (~$52 COP)
+const META_COP_UTILITY = Math.max(1, Math.round(META_USD_UTILITY * META_TRM_COP));
+const META_COP_MARKETING = Math.round(META_USD_MARKETING * META_TRM_COP);
+
 export default function WhatsappHubPage() {
-    const { user, setUser } = useAuth();
+    const { user, setUser, api } = useAuth();
     const [searchParams] = useSearchParams();
+
+    // Registro mensual de mensajes WhatsApp (individuales + campañas)
+    const monthKey = (() => {
+        const now = new Date();
+        return `vecos_wa_usage_${now.getFullYear()}_${String(now.getMonth() + 1).padStart(2, '0')}`;
+    })();
+    const [waUsage, setWaUsage] = useState(() => {
+        try {
+            const saved = JSON.parse(localStorage.getItem(monthKey) || 'null');
+            if (saved && typeof saved === 'object') {
+                return {
+                    individuales: Number(saved.individuales || 0),
+                    campanas: Number(saved.campanas || 0),
+                };
+            }
+        } catch {}
+        return { individuales: 0, campanas: 0 };
+    });
 
 
     const [activeTab, setActiveTab] = useState('templates'); // 'templates' | 'campaigns'
@@ -212,22 +238,42 @@ export default function WhatsappHubPage() {
     useEffect(() => {
         const fetchCounts = async () => {
             try {
-                const response = await api().get('/marketing/audience-counts');
-                const counts = response.data;
+                const bizSlug = user?.slug || 'vecos';
+                const [countsRes, bizRes] = await Promise.allSettled([
+                    api().get('/marketing/audience-counts'),
+                    api().get(`/business/${bizSlug}`),
+                ]);
 
-                setSegments(prev => prev.map(s => ({
-                    ...s,
-                    count: counts[s.id] || 0
-                })));
+                if (countsRes.status === 'fulfilled' && countsRes.value?.data) {
+                    const counts = countsRes.value.data;
+                    setSegments(prev => prev.map(s => ({
+                        ...s,
+                        count: counts[s.id] || 0
+                    })));
+                    setTemplates(prev => prev.map(t => {
+                        if (t.id === 'birthday') {
+                            return { ...t, stats: { ...t.stats, alcance: counts.birthdays || 0 } };
+                        }
+                        return t;
+                    }));
+                }
 
-                setTemplates(prev => prev.map(t => {
-                    if (t.id === 'birthday') {
-                        return { ...t, stats: { ...t.stats, alcance: counts.birthdays || 0 } };
-                    }
-                    return t;
-                }));
+                if (bizRes.status === 'fulfilled' && bizRes.value?.data) {
+                    const biz = bizRes.value.data;
+                    const serverIndiv = Math.max(
+                        Number(biz.whatsapp_usados || 0),
+                        Number(biz.wa_messages_count || 0)
+                    );
+                    const serverCamp = Number(biz.wa_campaign_count || 0);
+                    const next = {
+                        individuales: serverIndiv,
+                        campanas: serverCamp,
+                    };
+                    setWaUsage(next);
+                    try { localStorage.setItem(monthKey, JSON.stringify(next)); } catch {}
+                }
             } catch (error) {
-                console.error("Error fetching audience counts:", error);
+                console.error("Error fetching marketing counts:", error);
             }
         };
 
@@ -328,6 +374,15 @@ export default function WhatsappHubPage() {
                 setCampaignStatus('success');
                 toast.success(response.data.message);
 
+                const sentCount = Number(response.data.sent_count || response.data.recipients_count || selectedSegment?.count || 0);
+                if (sentCount > 0) {
+                    setWaUsage(prev => {
+                        const next = { ...prev, campanas: prev.campanas + sentCount };
+                        try { localStorage.setItem(monthKey, JSON.stringify(next)); } catch {}
+                        return next;
+                    });
+                }
+
                 // Update credits in context
                 const updatedUser = { ...user };
                 if (response.data.remaining_credits !== undefined) {
@@ -357,8 +412,6 @@ export default function WhatsappHubPage() {
         setSelectedSegment(segment);
         setCampaignMessage(segment.defaultMessage);
     };
-
-    const { api } = useAuth();
 
     // Función para comprar Packs de Venta/Soporte (Uso mensual)
     const handlePurchaseSupportPack = async (amount) => {
@@ -407,29 +460,25 @@ export default function WhatsappHubPage() {
                     </div>
                 </div>
 
-                {/* Global Marketing Metrics (datos reales de Veco's) */}
+                {/* Global Marketing Metrics (indicadores reales de Marketing y WhatsApp) */}
                 {(() => {
-                    let realOrders = [];
-                    let realCustomers = [];
-                    try {
-                        realOrders = JSON.parse(localStorage.getItem('vecos_orders') || '[]');
-                        realCustomers = JSON.parse(localStorage.getItem('vecos_customers') || '[]');
-                    } catch {}
-                    const totalMsgs = Number(bridgeState.messagesHandled || 0) + (Array.isArray(realOrders) ? realOrders.length : 0);
-                    const totalCusts = Array.isArray(realCustomers) ? realCustomers.length : 0;
-                    const returningCusts = Array.isArray(realCustomers) ? realCustomers.filter(c => Number(c.pedidos_count || 0) > 1).length : 0;
-                    const returnRate = totalCusts > 0 ? `${((returningCusts / totalCusts) * 100).toFixed(1)}%` : '0%';
+                    const totalIndiv = Math.max(waUsage.individuales, Number(bridgeState.messagesHandled || 0));
+                    const totalCamp = waUsage.campanas;
+                    const totalMsgsMonth = totalIndiv + totalCamp;
+                    const activeTriggers = templates.filter(t => t.status).length;
+                    const totalTriggers = templates.length || 4;
                     return (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                     <Card className="rounded-[1.5rem] border-2 border-gray-100 shadow-sm bg-white overflow-hidden group hover:border-[#4ADE80] transition-all">
                         <CardContent className="p-6">
                             <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 rounded-2xl bg-green-50 flex items-center justify-center text-[#22C55E] group-hover:bg-[#4ADE80] group-hover:text-white transition-colors">
+                                <div className="w-12 h-12 rounded-2xl bg-green-50 flex items-center justify-center text-[#22C55E] group-hover:bg-[#4ADE80] group-hover:text-white transition-colors shrink-0">
                                     <Send className="w-6 h-6" />
                                 </div>
-                                <div>
-                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Mensajes / Pedidos</p>
-                                    <h3 className="text-2xl font-black text-gray-900">{totalMsgs.toLocaleString('es-CO')}</h3>
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Mensajes Enviados (Mes)</p>
+                                    <h3 className="text-2xl font-black text-gray-900">{totalMsgsMonth.toLocaleString('es-CO')}</h3>
+                                    <p className="text-[10px] font-bold text-gray-400 mt-0.5">Individuales y campañas WhatsApp</p>
                                 </div>
                             </div>
                         </CardContent>
@@ -437,12 +486,13 @@ export default function WhatsappHubPage() {
                     <Card className="rounded-[1.5rem] border-2 border-gray-100 shadow-sm bg-white overflow-hidden group hover:border-[#22B8CF] transition-all">
                         <CardContent className="p-6">
                             <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#22B8CF] group-hover:bg-[#22B8CF] group-hover:text-white transition-colors">
-                                    <CheckCircle className="w-6 h-6" />
+                                <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-[#22B8CF] group-hover:bg-[#22B8CF] group-hover:text-white transition-colors shrink-0">
+                                    <Megaphone className="w-6 h-6" />
                                 </div>
-                                <div>
-                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Clientes Registrados</p>
-                                    <h3 className="text-2xl font-black text-gray-900">{totalCusts.toLocaleString('es-CO')}</h3>
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Campañas Enviadas</p>
+                                    <h3 className="text-2xl font-black text-gray-900">{totalCamp.toLocaleString('es-CO')}</h3>
+                                    <p className="text-[10px] font-bold text-gray-400 mt-0.5">Mensajes de difusión masiva</p>
                                 </div>
                             </div>
                         </CardContent>
@@ -450,12 +500,13 @@ export default function WhatsappHubPage() {
                     <Card className="rounded-[1.5rem] border-2 border-gray-100 shadow-sm bg-white overflow-hidden group hover:border-amber-400 transition-all">
                         <CardContent className="p-6">
                             <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center text-amber-500 group-hover:bg-amber-400 group-hover:text-white transition-colors">
-                                    <Sparkles className="w-6 h-6" />
+                                <div className="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center text-amber-500 group-hover:bg-amber-400 group-hover:text-white transition-colors shrink-0">
+                                    <Zap className="w-6 h-6" />
                                 </div>
-                                <div>
-                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Retorno de Pedidos</p>
-                                    <h3 className="text-2xl font-black text-gray-900">{returnRate}</h3>
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-wider whitespace-nowrap">Automatizaciones Activas</p>
+                                    <h3 className="text-2xl font-black text-gray-900">{activeTriggers} <span className="text-gray-400">/ {totalTriggers}</span></h3>
+                                    <p className="text-[10px] font-bold text-gray-400 mt-0.5">Disparadores en ejecución</p>
                                 </div>
                             </div>
                         </CardContent>
@@ -507,27 +558,36 @@ export default function WhatsappHubPage() {
                                                 </div>
                                             </div>
 
-                                            <div className="grid grid-cols-2 gap-3 border-2 border-gray-200 p-2 rounded-[1.5rem] bg-gray-50/30">
-                                                {templates.map((template) => (
+                                            <div className="grid grid-cols-1 gap-3 border-2 border-gray-200 p-3 rounded-[1.5rem] bg-gray-50/30">
+                                                {[
+                                                    ...templates.filter(t => t.id === 'welcome'),
+                                                    ...templates.filter(t => t.id === 'birthday'),
+                                                    ...templates.filter(t => t.id === 'points'),
+                                                    ...templates.filter(t => t.id === 'redemption'),
+                                                    ...templates.filter(t => !['welcome', 'birthday', 'points', 'redemption'].includes(t.id)),
+                                                ].map((template) => (
                                                     <button
                                                         key={template.id}
                                                         onClick={() => setSelectedTemplate(template)}
-                                                        className={`p-4 rounded-2xl border transition-all flex items-start gap-4 text-left ${selectedTemplate?.id === template.id
+                                                        className={`p-4 rounded-2xl border transition-all flex items-center justify-between gap-4 text-left ${selectedTemplate?.id === template.id
                                                             ? 'bg-white border-[#22C55E] border-2 shadow-lg shadow-green-100 ring-4 ring-green-50/50'
                                                             : 'bg-white border-gray-100 border-2 hover:border-gray-200 shadow-sm'
                                                             }`}
                                                     >
-                                                        <div className={`p-2 rounded-xl shrink-0 ${selectedTemplate?.id === template.id ? 'bg-[#4ADE80] text-[#111814] shadow-md' : 'bg-gray-50 text-gray-300'}`}>
-                                                            <Zap className="w-4 h-4" />
-                                                        </div>
-                                                        <div className="min-w-0">
-                                                            <p className={`font-black text-[10px] uppercase tracking-tight leading-none mb-2 ${selectedTemplate?.id === template.id ? 'text-[#22C55E]' : 'text-gray-500'}`}>{template.name}</p>
-                                                            <div className="flex items-center gap-1.5">
-                                                                <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${template.status ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`} />
-                                                                <span className="text-[9px] font-bold text-gray-400 uppercase tracking-tighter">
-                                                                    {template.status ? 'EN EXECUCIÓN' : 'PAUSADO'}
-                                                                </span>
+                                                        <div className="flex items-center gap-3.5 min-w-0">
+                                                            <div className={`p-2.5 rounded-xl shrink-0 ${selectedTemplate?.id === template.id ? 'bg-[#4ADE80] text-[#111814] shadow-md' : 'bg-gray-50 text-gray-300'}`}>
+                                                                <Zap className="w-4 h-4" />
                                                             </div>
+                                                            <div className="min-w-0">
+                                                                <p className={`font-black text-xs uppercase tracking-tight leading-none mb-1 ${selectedTemplate?.id === template.id ? 'text-[#22C55E]' : 'text-gray-700'}`}>{template.name}</p>
+                                                                <p className="text-[11px] text-gray-400 font-medium truncate">{template.trigger}</p>
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex items-center gap-1.5 shrink-0 px-2.5 py-1 rounded-full bg-gray-50 border border-gray-100">
+                                                            <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${template.status ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`} />
+                                                            <span className="text-[9px] font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">
+                                                                {template.status ? 'EN EJECUCIÓN' : 'PAUSADO'}
+                                                            </span>
                                                         </div>
                                                     </button>
                                                 ))}
@@ -546,22 +606,22 @@ export default function WhatsappHubPage() {
                                                 </div>
                                             </div>
 
-                                            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 border-2 border-gray-200 p-2 rounded-[1.5rem] bg-gray-50/30">
+                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 border-2 border-gray-200 p-3 rounded-[1.5rem] bg-gray-50/30">
                                                 {segments.map((segment) => (
                                                     <button
                                                         key={segment.id}
                                                         onClick={() => handleSegmentChange(segment)}
-                                                        className={`p-4 rounded-2xl border transition-all flex flex-col items-center gap-2 text-center ${selectedSegment?.id === segment.id
+                                                        className={`p-5 rounded-2xl border transition-all flex flex-col items-center justify-center gap-2.5 text-center min-h-[132px] ${selectedSegment?.id === segment.id
                                                             ? 'bg-white border-[#22C55E] border-2 shadow-lg shadow-green-100 ring-4 ring-green-50/50'
                                                             : 'bg-white border-transparent border-2 hover:border-gray-200 shadow-sm'
                                                             }`}
                                                     >
-                                                        <div className={`p-2 rounded-xl ${selectedSegment?.id === segment.id ? 'bg-[#4ADE80] text-[#111814] shadow-md' : 'bg-gray-50 text-gray-300'}`}>
+                                                        <div className={`p-2.5 rounded-xl ${selectedSegment?.id === segment.id ? 'bg-[#4ADE80] text-[#111814] shadow-md' : 'bg-gray-50 text-gray-300'}`}>
                                                             {segment.icon}
                                                         </div>
                                                         <div>
-                                                            <p className={`font-black text-[9px] uppercase tracking-tighter leading-none mb-1 ${selectedSegment?.id === segment.id ? 'text-[#22C55E]' : 'text-gray-500'}`}>{segment.name}</p>
-                                                            <p className="text-[11px] font-black text-gray-900">{segment.count}</p>
+                                                            <p className={`font-black text-[10px] uppercase tracking-tight leading-tight mb-1 ${selectedSegment?.id === segment.id ? 'text-[#22C55E]' : 'text-gray-600'}`}>{segment.name}</p>
+                                                            <p className="text-sm font-black text-gray-900">{segment.count}</p>
                                                         </div>
                                                     </button>
                                                 ))}
@@ -573,47 +633,129 @@ export default function WhatsappHubPage() {
                         </div>
                     </div>
 
-                    {/* Row 1 Right: Impact Stats */}
+                    {/* Row 1 Right: WhatsApp Hub — Contador Mensual Meta (1.000 gratis + costo estimado COP) */}
                     <div className="lg:col-span-4 order-1 lg:order-2 lg:h-full">
-                        {/* Impact Stats */}
-                        <Card className="border-2 border-gray-200 shadow-xl bg-white overflow-hidden rounded-[2rem] w-full max-w-[280px] mx-auto border-t-[10px] border-t-[#22C55E] h-full flex flex-col">
-                            <div className="p-5 border-b flex items-center justify-between shrink-0">
-                                <h4 className="font-black text-gray-900 text-[10px] flex items-center gap-2 uppercase tracking-widest">
-                                    <BarChart className="w-3.5 h-3.5 text-[#22C55E]" />
-                                    Impacto Estimado
-                                </h4>
-                                <div className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
-                            </div>
-                            <div className="p-6 flex-1 flex flex-col justify-between">
-                                <div className="grid grid-cols-1 gap-4">
-                                    <div className="flex justify-between items-center gap-1">
-                                        <span className="text-gray-400 font-black text-[10px] uppercase tracking-widest">Alcance</span>
-                                        <span className="font-black text-gray-900 text-sm">
-                                            {activeTab === 'templates' ? (selectedTemplate?.stats?.alcance || 0) : (selectedSegment?.count || 0)} Clientes
-                                        </span>
+                        {(() => {
+                            const totalIndividuales = Math.max(waUsage.individuales, Number(bridgeState.messagesHandled || 0));
+                            const totalCampanas = waUsage.campanas;
+                            const totalMensajesMes = totalIndividuales + totalCampanas;
+                            const gratisRestantes = Math.max(0, META_FREE_MONTHLY_QUOTA - totalMensajesMes);
+                            const porcentajeUso = Math.min(100, (totalMensajesMes / META_FREE_MONTHLY_QUOTA) * 100);
+
+                            // Descontar los 1.000 mensajes gratis mensuales de Meta antes de generar costo
+                            const excedenteIndividuales = Math.max(0, totalIndividuales - META_FREE_MONTHLY_QUOTA);
+                            const gratisSobrantes = Math.max(0, META_FREE_MONTHLY_QUOTA - totalIndividuales);
+                            const excedenteCampanas = Math.max(0, totalCampanas - gratisSobrantes);
+                            const mensajesCobrables = excedenteIndividuales + excedenteCampanas;
+
+                            const costoEstimadoUsd =
+                                (excedenteIndividuales * META_USD_UTILITY) +
+                                (excedenteCampanas * META_USD_MARKETING);
+                            const costoEstimadoCop = Math.round(costoEstimadoUsd * META_TRM_COP);
+
+                            const now = new Date();
+                            const nextReset = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+                            const nextResetLabel = `${String(nextReset.getDate()).padStart(2, '0')}/${String(nextReset.getMonth() + 1).padStart(2, '0')}/${nextReset.getFullYear()}`;
+
+                            return (
+                                <div className="rounded-[2rem] bg-gradient-to-br from-[#3EE38F] via-[#34D382] to-[#26C474] p-5 sm:p-6 shadow-xl shadow-[#22C55E]/25 text-[#0F172A] h-full flex flex-col justify-between gap-4 border border-white/25 overflow-hidden">
+                                    {/* Header */}
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-10 h-10 rounded-2xl bg-white/25 flex items-center justify-center shrink-0">
+                                            <MessageSquare className="w-5 h-5 text-white" />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <h4 className="font-black text-base tracking-wide uppercase text-[#0F172A] leading-tight">
+                                                WHATSAPP HUB
+                                            </h4>
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-white/95 flex items-center gap-1.5 mt-0.5">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                                                Sincronización activa
+                                            </p>
+                                        </div>
                                     </div>
-                                    <div className="flex justify-between items-center gap-1">
-                                        <span className="text-gray-400 font-black text-[10px] uppercase tracking-widest">Apertura</span>
-                                        <span className="font-black text-[#22C55E] text-lg">
-                                            {activeTab === 'templates' ? (selectedTemplate?.stats?.apertura || '95%') : '96%'}
-                                        </span>
+
+                                    {/* Main Counter */}
+                                    <div>
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                            <div className="flex items-baseline gap-1">
+                                                <span className="text-3xl sm:text-4xl font-black tracking-tight text-[#0F172A]">
+                                                    {totalMensajesMes.toLocaleString('es-CO')}
+                                                </span>
+                                                <span className="text-xl sm:text-2xl font-black text-[#0F172A]/60">
+                                                    / {META_FREE_MONTHLY_QUOTA.toLocaleString('es-CO')}
+                                                </span>
+                                            </div>
+                                            <span className="px-2.5 py-1 rounded-full border border-white/85 bg-white/15 text-white text-[9px] font-black uppercase tracking-wider shrink-0 whitespace-nowrap">
+                                                1.000 Gratis/Mes
+                                            </span>
+                                        </div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-white/90 mt-1">
+                                            Mensajes individuales y campañas
+                                        </p>
+
+                                        {/* Progress Bar */}
+                                        <div className="w-full h-2 rounded-full bg-white/30 overflow-hidden mt-3">
+                                            <div
+                                                className={`h-full rounded-full transition-all duration-500 ${mensajesCobrables > 0 ? 'bg-amber-300' : 'bg-white'}`}
+                                                style={{ width: `${Math.max(porcentajeUso, totalMensajesMes > 0 ? 3 : 0)}%` }}
+                                            />
+                                        </div>
+                                        <p className="text-[11px] font-bold italic text-white mt-2">
+                                            {mensajesCobrables === 0
+                                                ? `✨ Has usado el ${porcentajeUso.toFixed(1)}% de tus 1.000 gratis (${gratisRestantes.toLocaleString('es-CO')} restantes).`
+                                                : `⚡ Cupo gratis completado · ${mensajesCobrables.toLocaleString('es-CO')} msg con tarifa Meta.`}
+                                        </p>
                                     </div>
-                                    <div className="flex justify-between items-center gap-1">
-                                        <span className="text-gray-400 font-black text-[10px] uppercase tracking-widest">Conversión</span>
-                                        <span className="font-black text-[#22C55E] text-lg">
-                                            {activeTab === 'templates' ? (selectedTemplate?.stats?.conversion || '10%') : '8%'}
-                                        </span>
+
+                                    {/* Breakdown + Estimated Cost in COP */}
+                                    <div className="rounded-2xl bg-white/18 backdrop-blur-sm border border-white/25 p-3.5 space-y-2">
+                                        <div className="flex items-center justify-between text-[11px] font-bold">
+                                            <span className="text-[#0F172A]/85">Individuales / Pedidos</span>
+                                            <span className="font-black text-[#0F172A]">
+                                                {totalIndividuales.toLocaleString('es-CO')} <span className="text-[9px] font-bold text-white/90">(~${META_COP_UTILITY} COP)</span>
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between text-[11px] font-bold">
+                                            <span className="text-[#0F172A]/85">Campañas Marketing</span>
+                                            <span className="font-black text-[#0F172A]">
+                                                {totalCampanas.toLocaleString('es-CO')} <span className="text-[9px] font-bold text-white/90">(~${META_COP_MARKETING} COP)</span>
+                                            </span>
+                                        </div>
+                                        <div className="pt-2 border-t border-white/25 flex items-center justify-between">
+                                            <span className="text-[10px] font-black uppercase tracking-wider text-[#0F172A]">
+                                                Costo Estimado Mes
+                                            </span>
+                                            <div className="text-right">
+                                                <span className="text-base font-black text-[#0F172A]">
+                                                    $ {costoEstimadoCop.toLocaleString('es-CO')} COP
+                                                </span>
+                                                <p className="text-[9px] font-bold text-white/90 leading-none mt-0.5">
+                                                    {costoEstimadoCop === 0
+                                                        ? 'Cubierto por cupo gratis Meta'
+                                                        : `≈ $${costoEstimadoUsd.toFixed(2)} USD (tarifa Meta CO)`}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Monthly Reset Info */}
+                                    <div className="rounded-2xl bg-white/15 border border-white/20 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <CheckCircle className="w-4 h-4 text-white shrink-0" />
+                                            <div className="min-w-0">
+                                                <p className="text-[10px] font-black uppercase tracking-wider text-[#0F172A] truncate">
+                                                    Cupo Meta Mensual
+                                                </p>
+                                                <p className="text-[10px] font-bold text-white/90">
+                                                    Próximo reset: {nextResetLabel}
+                                                </p>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
-                                <div className="pt-4 mt-4 border-t-2 border-gray-50 shrink-0">
-                                    <p className="text-[10px] text-gray-400 font-bold italic leading-relaxed text-center uppercase tracking-tighter">
-                                        {activeTab === 'templates'
-                                            ? (selectedTemplate?.stats?.tip || 'Optimización automática activada.')
-                                            : `Impactarás al ${selectedSegment ? ((selectedSegment.count / 204) * 100).toFixed(0) : 0}% de tu base.`}
-                                    </p>
-                                </div>
-                            </div>
-                        </Card>
+                            );
+                        })()}
                     </div>
 
                     {/* Row 2 Left: Editor Header */}
@@ -654,27 +796,27 @@ export default function WhatsappHubPage() {
                     <div className="lg:col-span-8 order-5 lg:order-5">
                         {activeTab === 'templates' ? (
                             selectedTemplate && (
-                                <Card className="border-2 border-gray-200 shadow-xl shadow-gray-200/50 overflow-hidden bg-white flex flex-col flex-1 h-full min-h-[580px] rounded-[1.5rem]">
-                                    <div className="p-7 flex-1 flex flex-col space-y-6">
-                                        <div className="bg-gray-50/80 rounded-2xl p-5 border-2 border-dashed border-gray-200 flex items-center gap-3">
+                                <Card className="border-2 border-gray-200 shadow-xl shadow-gray-200/50 overflow-hidden bg-white flex flex-col flex-1 h-full min-h-[410px] rounded-[1.5rem]">
+                                    <div className="p-5 flex-1 flex flex-col space-y-4">
+                                        <div className="bg-gray-50/80 rounded-2xl p-3.5 border-2 border-dashed border-gray-200 flex items-center gap-3">
                                             <AlertCircle className="w-5 h-5 text-[#22C55E] shrink-0" />
                                             <p className="text-xs text-gray-500 font-bold uppercase tracking-tight leading-relaxed">{selectedTemplate.trigger}</p>
                                         </div>
 
-                                        <div className="flex justify-end -my-4 relative z-10 px-4">
+                                        <div className="flex justify-end -my-2 relative z-10 px-2">
                                             <AISuggestButton type="template" />
                                         </div>
 
-                                        <div className="flex-1 border-2 border-gray-50 rounded-2xl p-4 bg-gray-50/10">
+                                        <div className="flex-1 border-2 border-gray-50 rounded-2xl p-3.5 bg-gray-50/10">
                                             <textarea
                                                 value={selectedTemplate.message}
                                                 onChange={(e) => setSelectedTemplate({ ...selectedTemplate, message: e.target.value })}
-                                                className="w-full h-full min-h-[180px] bg-transparent resize-none border-none focus:ring-0 text-gray-800 placeholder:text-gray-300 text-lg font-medium leading-relaxed scrollbar-hide"
+                                                className="w-full h-full min-h-[120px] bg-transparent resize-none border-none focus:ring-0 text-gray-800 placeholder:text-gray-300 text-base font-medium leading-relaxed scrollbar-hide"
                                                 placeholder="Escribe el mensaje de la automatización..."
                                             />
                                         </div>
 
-                                        <div className="pt-6 border-t-2 border-gray-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-6">
+                                        <div className="pt-4 border-t-2 border-gray-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
                                             <div className="space-y-3 min-w-0 flex-1">
                                                 <div className="flex items-center gap-2">
                                                     <Sparkles className="w-3.5 h-3.5 text-gray-400" />
@@ -715,9 +857,9 @@ export default function WhatsappHubPage() {
                                 </Card>
                             )
                         ) : (
-                            <Card className="border-2 border-gray-200 shadow-xl shadow-gray-200/50 overflow-hidden bg-white flex flex-col flex-1 h-full min-h-[580px] rounded-[1.5rem]">
-                                <div className="p-7 flex-1 flex flex-col space-y-6">
-                                    <div className="bg-gray-50/80 rounded-2xl p-5 border-2 border-dashed border-gray-200 flex flex-col justify-center">
+                            <Card className="border-2 border-gray-200 shadow-xl shadow-gray-200/50 overflow-hidden bg-white flex flex-col flex-1 h-full min-h-[410px] rounded-[1.5rem]">
+                                <div className="p-5 flex-1 flex flex-col space-y-4">
+                                    <div className="bg-gray-50/80 rounded-2xl p-3.5 border-2 border-dashed border-gray-200 flex flex-col justify-center">
                                         <div className="flex items-center gap-3">
                                             <AlertCircle className="w-5 h-5 text-[#22C55E] shrink-0" />
                                             <p className="text-xs text-gray-500 font-bold uppercase tracking-tight leading-relaxed">
@@ -726,20 +868,20 @@ export default function WhatsappHubPage() {
                                         </div>
                                     </div>
 
-                                    <div className="flex justify-end -my-4 relative z-10 px-4">
+                                    <div className="flex justify-end -my-2 relative z-10 px-2">
                                         <AISuggestButton type="campaign" />
                                     </div>
 
-                                    <div className="flex-1 border-2 border-gray-50 rounded-2xl p-4 bg-gray-50/10">
+                                    <div className="flex-1 border-2 border-gray-50 rounded-2xl p-3.5 bg-gray-50/10">
                                         <textarea
                                             value={campaignMessage}
                                             onChange={(e) => setCampaignMessage(e.target.value)}
-                                            className="w-full h-full min-h-[180px] bg-transparent resize-none border-none focus:ring-0 text-gray-800 placeholder:text-gray-300 text-lg font-medium leading-relaxed scrollbar-hide"
+                                            className="w-full h-full min-h-[120px] bg-transparent resize-none border-none focus:ring-0 text-gray-800 placeholder:text-gray-300 text-base font-medium leading-relaxed scrollbar-hide"
                                             placeholder="Escribe el mensaje que recibirán todos los clientes seleccionados..."
                                         />
                                     </div>
 
-                                    <div className="pt-6 border-t-2 border-gray-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-6">
+                                    <div className="pt-4 border-t-2 border-gray-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
                                         <div className="space-y-3 min-w-0 flex-1">
                                             <div className="flex items-center gap-2">
                                                 <Sparkles className="w-3.5 h-3.5 text-gray-400" />
@@ -783,15 +925,15 @@ export default function WhatsappHubPage() {
 
                     {/* Row 3 Right: Phone Mockup */}
                     <div className="lg:col-span-4 order-2 lg:order-6">
-                        <div className="bg-white rounded-[1.5rem] border-[5px] border-gray-900 shadow-2xl w-full max-w-[280px] h-full overflow-hidden relative mx-auto transition-all min-h-[580px]">
+                        <div className="bg-white rounded-[1.5rem] border-[5px] border-gray-900 shadow-2xl w-full max-w-[280px] h-full overflow-hidden relative mx-auto transition-all min-h-[410px]">
                             <div className="absolute top-0 left-1/2 transform -translate-x-1/2 w-28 h-4 bg-gray-900 rounded-b-lg z-20"></div>
                             <div className="w-full h-full bg-[#E5DDD5] flex flex-col relative">
-                                <div className="bg-[#075E54] p-4 pt-10 text-white flex items-center gap-3 shrink-0">
+                                <div className="bg-[#075E54] p-3.5 pt-8 text-white flex items-center gap-3 shrink-0">
                                     <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center font-bold text-sm shadow-inner">
-                                        {user?.business_name?.[0] || 'M'}
+                                        {(user?.nombre || user?.business_name || "Veco's")?.[0] || 'V'}
                                     </div>
                                     <div>
-                                        <p className="text-xs font-black uppercase tracking-tight leading-none">{user?.business_name || 'Mi Negocio'}</p>
+                                        <p className="text-xs font-black uppercase tracking-tight leading-none">{user?.nombre || user?.business_name || "Veco's Restaurante"}</p>
                                         <p className="text-[10px] opacity-70 font-bold uppercase mt-0.5">En línea</p>
                                     </div>
                                 </div>
