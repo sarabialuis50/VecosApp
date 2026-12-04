@@ -273,6 +273,14 @@ if frontend_url_env and "*" not in cors_origins:
         if candidate not in cors_origins:
             cors_origins.append(candidate)
 
+# Dominio público del frontend de Veco's. Se mantiene como respaldo para que
+# Render no rompa el login si CORS_ORIGINS/FRONTEND_URL no están configurados.
+APP_FRONTEND_ORIGINS = ("https://vecosapp-1.onrender.com",)
+if "*" not in cors_origins:
+    for candidate in APP_FRONTEND_ORIGINS:
+        if candidate not in cors_origins:
+            cors_origins.append(candidate)
+
 # Add "*" to origins if explicitly allowed in env or as a fallback for testing
 if os.environ.get("ALLOW_ALL_CORS") == "True":
     cors_origins = ["*"]
