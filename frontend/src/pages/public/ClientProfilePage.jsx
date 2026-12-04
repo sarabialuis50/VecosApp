@@ -48,6 +48,7 @@ export default function ClientProfilePage() {
     const [authStep, setAuthStep] = useState('phone'); // phone, otp, pin
     const [phone, setPhone] = useState('');
     const [otp, setOtp] = useState('');
+    const [devOtp, setDevOtp] = useState('');
     const [pin, setPin] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [business, setBusiness] = useState(null);
@@ -301,9 +302,11 @@ export default function ClientProfilePage() {
         }
         setSubmitting(true);
         try {
-            await axios.post('/api/auth/client/request-otp', { telefono: phone, negocio_slug: slug });
+            const res = await axios.post('/api/auth/client/request-otp', { telefono: phone, negocio_slug: slug });
+            const debugCode = res.data?.otp_debug || '';
+            setDevOtp(debugCode);
             setAuthStep('otp');
-            toast.success("Código enviado por WhatsApp");
+            toast.success(debugCode ? "Código generado en modo desarrollo" : "Código enviado por WhatsApp");
         } catch (error) {
             if (error.response?.status === 400 && error.response?.data?.detail?.includes("No tienes un PIN")) {
                 // If the backend would support checking PIN first, we could skip OTP
@@ -372,6 +375,7 @@ export default function ClientProfilePage() {
             
             if (cliente) setUser(cliente);
             setToken(access_token);
+            setDevOtp('');
             setLoading(false);
             toast.success("¡Bienvenido!");
         } catch (error) {
@@ -706,6 +710,15 @@ export default function ClientProfilePage() {
 
                                         <button
                                             type="button"
+                                            onClick={handleRequestOtp}
+                                            disabled={submitting}
+                                            className="w-full text-xs font-black text-[#22C55E] hover:text-[#111814] transition-colors disabled:opacity-50"
+                                        >
+                                            ¿Primera vez? Verificar mi número
+                                        </button>
+
+                                        <button
+                                            type="button"
                                             onClick={handleGetRecovery}
                                             className="w-full text-xs font-bold text-gray-400 hover:text-[#22C55E] transition-colors"
                                         >
@@ -714,11 +727,17 @@ export default function ClientProfilePage() {
                                     </div>
 
                                     <p className="text-[10px] text-center text-gray-400 mt-4 leading-relaxed">
-                                        ¿Primera vez? Usa los <b>últimos 4 dígitos</b> de tu celular como PIN inicial.
+                                        Si es tu primera vez, verifica tu número y luego crea tu PIN.
                                     </p>
                                 </form>
                             ) : authStep === 'otp' ? (
                                 <form onSubmit={handleVerifyOtp} className="space-y-6">
+                                    {devOtp && (
+                                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between">
+                                            <span>Código de desarrollo:</span>
+                                            <span className="font-black text-sm tracking-widest">{devOtp}</span>
+                                        </div>
+                                    )}
                                     <div className="space-y-2">
                                         <Label className="font-bold text-gray-700">Código de Verificación</Label>
                                         <Input

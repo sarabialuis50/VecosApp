@@ -102,6 +102,14 @@ ACCESS_TOKEN_EXPIRE_HOURS = 24 * 30
 SUPPORT_EMAIL = (os.environ.get("SUPPORT_EMAIL") or "").strip()
 
 
+def is_dev_mode() -> bool:
+    """Modo local/desarrollo: permite mostrar OTP si WhatsApp no está configurado."""
+    return (
+        os.environ.get("ENVIRONMENT", "").lower() in ("dev", "development", "local")
+        or os.environ.get("DEBUG", "").lower() == "true"
+    )
+
+
 def _payer_email(business) -> str:
     """Correo del pagador para MercadoPago. Vacío si no hay uno configurado."""
     return (getattr(business, "email", None) or SUPPORT_EMAIL or "").strip()
@@ -976,10 +984,9 @@ async def change_password(data: ChangePasswordRequest, business: Business = Depe
 
 @api_router.post("/client/change-password")
 async def client_change_password(data: ChangePasswordRequest, client: Cliente = Depends(get_current_client)):
-    # If they have a password_hash, verify it. If not (first time setting), allow it?
-    # Actually, if old_password is provided in model, we use it.
-    res = supabase.table('clientes').select('password_hash').eq('id', client.id).execute()
-    curr_hash = res.data[0].get('password_hash') if res.data else None
+    # El cliente usa pin_hash como credencial local.
+    res = supabase.table('clientes').select('pin_hash').eq('id', client.id).execute()
+    curr_hash = res.data[0].get('pin_hash') if res.data else None
     
     if curr_hash and data.old_password:
         if not verify_password(data.old_password, curr_hash):
@@ -990,7 +997,7 @@ async def client_change_password(data: ChangePasswordRequest, client: Cliente = 
     # Update to new password
     new_hash = hash_password(data.new_password)
     supabase.table('clientes').update({
-        "password_hash": new_hash,
+        "pin_hash": new_hash,
         "updated_at": datetime.now(timezone.utc).isoformat()
     }).eq('id', client.id).execute()
     
@@ -5766,8 +5773,8 @@ async def request_otp(data: OTPRequest, request: Request):
     try:
         supabase.table('auth_otps').insert({
             "telefono": phone,
-            "otp_code": hash_otp(otp),
-            "expires_at": expires.isoformat()
+            "codigo": hash_otp(otp),
+            "expira_en": expires.isoformat()
         }).execute()
         
         # Determine the link and business name
@@ -5787,13 +5794,25 @@ async def request_otp(data: OTPRequest, request: Request):
             except Exception as e:
                 logger.error(f"Error checking slug {data.negocio_slug}: {e}")
         # Send via WhatsApp using the approved Authentication template
-        send_whatsapp_template(
+        sent = send_whatsapp_template(
             to_number=phone,
             template_key="codigo_verificacion",
             otp_code=otp,
             negocio_nombre=business_name_to_use
         )
+        if not sent:
+            if is_dev_mode():
+                return {
+                    "message": "OTP generado en modo desarrollo (WhatsApp no configurado)",
+                    "otp_debug": otp,
+                }
+            raise HTTPException(
+                status_code=503,
+                detail="WhatsApp no está configurado para enviar el código de verificación",
+            )
         return {"message": "OTP enviado"}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error sending OTP: {e}")
         if os.environ.get("DEBUG", "").lower() == "true":
@@ -5832,8 +5851,8 @@ async def login_client_pin(data: PINLogin, request: Request):
         # If multiple found, pick the one that matches better or the first one
         client_data = client_res.data[0]
         
-    # Use password_hash for the PIN as the 'pin' column is missing
-    hashed_pin = client_data.get('password_hash') or client_data.get('pin')
+    # La tabla real guarda el PIN en pin_hash.
+    hashed_pin = client_data.get('pin_hash') or client_data.get('password_hash') or client_data.get('pin')
     
     if not hashed_pin:
         raise HTTPException(
@@ -5850,7 +5869,7 @@ async def login_client_pin(data: PINLogin, request: Request):
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     
     # Remove Sensitive data from response
-    sensitive_fields = ['pin', 'security_answer']
+    sensitive_fields = ['pin', 'pin_hash', 'security_answer']
     for field in sensitive_fields:
         if field in client_data:
             del client_data[field]
@@ -5877,9 +5896,9 @@ async def verify_otp(data: OTPVerify, request: Request):
     # Check OTP
     res = supabase.table('auth_otps').select('*')\
         .eq('telefono', phone)\
-        .eq('otp_code', hash_otp(data.otp))\
-        .eq('used', False)\
-        .gt('expires_at', datetime.now(timezone.utc).isoformat())\
+        .eq('codigo', hash_otp(data.otp))\
+        .eq('usado', False)\
+        .gt('expira_en', datetime.now(timezone.utc).isoformat())\
         .order('created_at', desc=True)\
         .limit(1)\
         .execute()
@@ -5889,7 +5908,7 @@ async def verify_otp(data: OTPVerify, request: Request):
         
     # Mark as used (wait, Supabase might return error if RLS prevents update, but here we use service key so it's fine)
     otp_id = res.data[0]['id']
-    supabase.table('auth_otps').update({'used': True}).eq('id', otp_id).execute()
+    supabase.table('auth_otps').update({'usado': True}).eq('id', otp_id).execute()
     
     # Get or Create Client
     client_res = supabase.table('clientes').select('*').eq('telefono', phone).execute()
@@ -5898,10 +5917,12 @@ async def verify_otp(data: OTPVerify, request: Request):
         client_data = client_res.data[0]
     else:
         # Create new client
+        main_business = get_main_business()
         new_client = {
+            "negocio_id": main_business.get('id') if main_business else None,
             "telefono": phone,
-            "nombre": "Nuevo Cliente", 
-            "avatar_url": f"https://ui-avatars.com/api/?name=User&background=random"
+            "nombre": "Nuevo Cliente",
+            "avatar_url": "https://ui-avatars.com/api/?name=User&background=random",
         }
         create_res = supabase.table('clientes').insert(new_client).execute()
         if not create_res.data:
@@ -5933,9 +5954,11 @@ async def update_client_profile(data: ClienteUpdate, client: Cliente = Depends(g
     # Remove None values
     update_data = {k: v for k, v in data.model_dump().items() if v is not None}
     
-    # If providing a new PIN, hash it
-    if 'pin' in update_data and update_data['pin']:
-        update_data['pin'] = hash_password(update_data['pin'])
+    # Si envían un PIN, se guarda en la columna real pin_hash.
+    if 'pin' in update_data:
+        pin_value = update_data.pop('pin')
+        if pin_value:
+            update_data['pin_hash'] = hash_password(pin_value)
     
     update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
     
@@ -5980,8 +6003,8 @@ async def request_change_phone_otp(data: ChangePhoneRequestOTP, request: Request
     try:
         supabase.table('auth_otps').insert({
             "telefono": new_phone,
-            "otp_code": hash_otp(otp),
-            "expires_at": expires.isoformat()
+            "codigo": hash_otp(otp),
+            "expira_en": expires.isoformat()
         }).execute()
 
         business_name_to_use = "Veco's"
@@ -5993,12 +6016,22 @@ async def request_change_phone_otp(data: ChangePhoneRequestOTP, request: Request
             except Exception as e:
                 logger.warning(f"Could not lookup business name for slug {data.negocio_slug}: {e}")
 
-        send_whatsapp_template(
+        sent = send_whatsapp_template(
             to_number=new_phone,
             template_key="codigo_verificacion",
             otp_code=otp,
             negocio_nombre=business_name_to_use
         )
+        if not sent:
+            if is_dev_mode():
+                return {
+                    "message": "Código generado en modo desarrollo (WhatsApp no configurado)",
+                    "otp_debug": otp,
+                }
+            raise HTTPException(
+                status_code=503,
+                detail="WhatsApp no está configurado para enviar el código de verificación",
+            )
         return {"message": "Código de verificación enviado por WhatsApp al nuevo número"}
     except HTTPException:
         raise
@@ -6023,9 +6056,9 @@ async def verify_change_phone_otp(data: ChangePhoneVerify, request: Request, cli
     # Validate OTP
     res = supabase.table('auth_otps').select('*')\
         .eq('telefono', new_phone)\
-        .eq('otp_code', hash_otp(data.otp))\
-        .eq('used', False)\
-        .gt('expires_at', datetime.now(timezone.utc).isoformat())\
+        .eq('codigo', hash_otp(data.otp))\
+        .eq('usado', False)\
+        .gt('expira_en', datetime.now(timezone.utc).isoformat())\
         .order('created_at', desc=True)\
         .limit(1)\
         .execute()
@@ -6044,7 +6077,7 @@ async def verify_change_phone_otp(data: ChangePhoneVerify, request: Request, cli
 
     # Mark OTP as used
     otp_id = res.data[0]['id']
-    supabase.table('auth_otps').update({'used': True}).eq('id', otp_id).execute()
+    supabase.table('auth_otps').update({'usado': True}).eq('id', otp_id).execute()
 
     # Update main client record
     update_res = supabase.table('clientes').update({
@@ -6078,7 +6111,7 @@ async def verify_change_phone_otp(data: ChangePhoneVerify, request: Request, cli
     to_encode = {"sub": new_phone, "role": "client", "exp": expire}
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
-    for sensitive in ('pin', 'security_answer', 'password_hash'):
+    for sensitive in ('pin', 'pin_hash', 'security_answer', 'password_hash'):
         updated_client.pop(sensitive, None)
 
     return {
@@ -6094,7 +6127,7 @@ async def update_client_pin(data: UpdatePINRequest, request: Request, client: Cl
         logger.info(f"Updating PIN for client ID: {client.id}")
         hashed_pin = hash_password(data.pin)
         update_item = {
-            'password_hash': hashed_pin, # Fix: Use existing column
+            'pin_hash': hashed_pin,
             'recovery_method': data.recovery_method,
             'pin_hint': data.pin_hint,
             'security_question': data.security_question
@@ -6165,7 +6198,7 @@ async def reset_client_pin(data: ResetPINRequest, request: Request):
 
     # If verification pass (only for 'question' for now), allow reset
     new_hashed = hash_password(data.new_pin)
-    supabase.table('clientes').update({'password_hash': new_hashed}).eq('id', client['id']).execute()
+    supabase.table('clientes').update({'pin_hash': new_hashed}).eq('id', client['id']).execute()
     
     return {"message": "PIN restablecido con éxito. Ahora puedes entrar."}
     
