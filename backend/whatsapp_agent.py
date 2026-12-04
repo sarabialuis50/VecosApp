@@ -907,7 +907,7 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
         
         tipo_ai = args.get('tipo', 'delivery')
         if tipo_ai == 'domicilio': tipo_ai = 'delivery'
-        elif tipo_ai == 'llevar': tipo_ai = 'whatsapp'
+        elif tipo_ai == 'llevar': tipo_ai = 'takeaway'
         elif tipo_ai == 'mesa': tipo_ai = 'mesa'
         
         # 2. Insert order
@@ -935,8 +935,12 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
         res = supabase.table('pedidos').insert(order_data).execute()
         order_id = res.data[0]['id'] if res.data else "new_order"
 
-        # 3. Actualizar contador de uso y enviar notificaciones
-        if True:
+        # 3. Actualizar contador de uso y enviar notificaciones (sólo si Twilio está configurado)
+        wa_configured = bool(
+            (twilio_config and twilio_config.get('sid') and twilio_config.get('token'))
+            or (os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN"))
+        )
+        if wa_configured:
             wa_credits = biz_data.get('wa_credits', 0)
             wa_count = biz_data.get('wa_messages_count', 0)
             whatsapp_usados = biz_data.get('whatsapp_usados', 0)

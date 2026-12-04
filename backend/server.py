@@ -676,12 +676,12 @@ def format_order_summary_wa(business_name: str, order: Order, slug: str = None) 
         items_text += "\n"
     
     delivery_info = ""
-    if order.metodo_entrega == "domicilio" or order.tipo == "domicilio":
+    if (order.metodo_entrega or "").lower() in ("domicilio", "delivery") or order.tipo == "delivery":
         delivery_info = (
             f"🛵 ENTREGA\n"
             f"*Dirección: {order.direccion or 'N/A'}\n"
             f"*Distancia: {order.distancia or 0} Km\n"
-            f"*Observación de entrega: {order.observaciones_entrega or 'Ninguna'}\n\n"
+            f"*Observación de entrega: {order.notas or 'Ninguna'}\n\n"
         )
     else:
         metodo = order.metodo_entrega or ("Mesa" if order.tipo == "mesa" else "Para Recoger")
@@ -2601,12 +2601,12 @@ async def get_orders(
     slug: str,
     estado: Optional[str] = None,
     limit: int = Query(50, le=1000),
-    skip: int = 0
+    skip: int = 0,
+    business: Business = Depends(get_current_business),
 ):
-    response = supabase.table('negocios').select('id').eq('slug', slug).execute()
-    if not response.data:
-        raise HTTPException(status_code=404, detail="Negocio no encontrado")
-    business_id = response.data[0]['id']
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
+    business_id = business.id
     
     query = supabase.table('pedidos').select('*').eq('negocio_id', business_id).order('created_at', desc=True).range(skip, skip + limit - 1)
     if estado:
@@ -2618,7 +2618,11 @@ async def get_orders(
 
 
 @api_router.get("/orders/{slug}/active", response_model=List[Order])
-async def get_active_orders(slug: str, kitchen_type: Optional[str] = None):
+async def get_active_orders(
+    slug: str,
+    kitchen_type: Optional[str] = None,
+    business: Business = Depends(get_current_business),
+):
     """
     Devuelve los pedidos activos del negocio para la pantalla de cocina.
 
@@ -2627,11 +2631,10 @@ async def get_active_orders(slug: str, kitchen_type: Optional[str] = None):
         - "salon"    → sólo mesa/para llevar
         - None       → todos
     """
-    response = supabase.table('negocios').select('id').eq('slug', slug).execute()
-    if not response.data:
-        raise HTTPException(status_code=404, detail="Negocio no encontrado")
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
 
-    business_id = response.data[0]['id']
+    business_id = business.id
 
     orders_res = (
         supabase.table('pedidos')
@@ -2658,8 +2661,19 @@ async def get_active_orders(slug: str, kitchen_type: Optional[str] = None):
 from fastapi import BackgroundTasks
 
 @api_router.post("/orders/{slug}", response_model=Order)
-async def create_order(slug: str, data: OrderCreate, background_tasks: BackgroundTasks):
+async def create_order(slug: str, data: OrderCreate, background_tasks: BackgroundTasks, request: Request):
     try:
+        enforce_rate_limit(request, "orders:create:ip", limit=20, window_seconds=60)
+        phone_digits = "".join(filter(str.isdigit, data.cliente_telefono or ""))
+        if phone_digits:
+            enforce_rate_limit(
+                request,
+                "orders:create:phone",
+                limit=5,
+                window_seconds=300,
+                identity=phone_digits,
+            )
+
         logger.info(f"Creating order for slug: {slug}")
         
         response = supabase.table('negocios').select('*').eq('slug', slug).execute()
@@ -2680,9 +2694,15 @@ async def create_order(slug: str, data: OrderCreate, background_tasks: Backgroun
 
         # Restaurante único (Veco's Restaurante): sin límites mensuales de pedidos por plan.
 
-        # Calculate total
+        # Calculate total (items + envío + icopor - descuento del cupón)
         subtotal = sum((item.cantidad or 0) * (item.precio_unitario or 0) for item in data.items)
-        total = subtotal + (data.costo_envio or 0)
+        total = (
+            subtotal
+            + float(data.costo_envio or 0)
+            + float(data.icopor_total or 0)
+            - float(data.descuento_cupon or 0)
+        )
+        total = max(0.0, total)
             
         # Generar código de pedido numerico de 6 digitos (solicitado por el usuario)
         # Para asegurar que sea clickeable en WhatsApp y de 6 digitos
@@ -2730,74 +2750,30 @@ async def create_order(slug: str, data: OrderCreate, background_tasks: Backgroun
         except Exception as be:
             logger.warning(f"Error broadcasting order to kitchen: {be}")
 
-        # Otorgar puntos de fidelización si el cliente tiene teléfono registrado
-        try:
-            if order.cliente_telefono:
-                clean_phone = re.sub(r'\D', '', str(order.cliente_telefono))
-                if clean_phone:
-                    last10 = clean_phone[-10:] if len(clean_phone) >= 10 else clean_phone
-                    config_res = supabase.table('fidelizacion_config').select('*').eq('negocio_id', business_id).execute()
-                    cfg = config_res.data[0] if config_res.data else {}
-                    if cfg.get('activo', True):
-                        ppp = cfg.get('pesos_por_punto') or 1000
-                        pts_to_add = int((total or 0) // ppp)
-                        if pts_to_add > 0:
-                            cp_res = supabase.table('clientes_puntos').select('*').eq('negocio_id', business_id).ilike('telefono', f'%{last10}%').execute()
-                            cust_id = None
-                            if cp_res.data:
-                                cp = cp_res.data[0]
-                                new_tot = int(cp.get('puntos_totales') or 0) + pts_to_add
-                                new_act = int(cp.get('puntos_actuales') or 0) + pts_to_add
-                                supabase.table('clientes_puntos').update({
-                                    "puntos_totales": new_tot,
-                                    "puntos_actuales": new_act,
-                                    "nombre": order.cliente_nombre or cp.get('nombre')
-                                }).eq("id", cp['id']).execute()
-                                cust_id = cp['id']
-                            else:
-                                new_cp = {
-                                    "negocio_id": business_id,
-                                    "telefono": clean_phone,
-                                    "nombre": order.cliente_nombre or f"Cliente {last10[-4:]}",
-                                    "puntos_totales": pts_to_add,
-                                    "puntos_actuales": pts_to_add
-                                }
-                                ins = supabase.table('clientes_puntos').insert(new_cp).execute()
-                                if ins.data:
-                                    cust_id = ins.data[0]['id']
-                            if cust_id:
-                                try:
-                                    supabase.table('transacciones_puntos').insert({
-                                        "cliente_puntos_id": cust_id,
-                                        "tipo": "ganado",
-                                        "puntos": pts_to_add,
-                                        "descripcion": f"Pedido #{order.numero_secuencial or order.id}",
-                                        "monto": total
-                                    }).execute()
-                                except Exception as te:
-                                    logger.warning(f"Error creating loyalty transaction: {te}")
-        except Exception as l_err:
-            logger.warning(f"Error awarding loyalty points: {l_err}")
+        # La fidelización se acredita cuando el pedido pasa a "entregado".
 
-        # 2. Credits Deduction Logic
-        # Notificaciones WA: 2 Créditos (Cliente + Negocio)
-        # El cargo por Sesión IA (1 crédito) ya fue realizado por el Agente.
-        credits_to_deduct = 2
-        
-        wa_credits = business_data.get('wa_credits', 0)
-        wa_count = business_data.get('wa_messages_count', 0)
-        whatsapp_usados = business_data.get('whatsapp_usados', 0)
-        
-        if wa_credits >= credits_to_deduct:
-            supabase.table('negocios').update({"wa_credits": wa_credits - credits_to_deduct}).eq("id", business_id).execute()
+        # 2. Notificaciones WhatsApp (Cliente + Negocio)
+        # Sólo se descuentan créditos y se encola el envío si Twilio está configurado.
+        wa_configured = bool(
+            (twilio_config and twilio_config.get('sid') and twilio_config.get('token'))
+            or (os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN"))
+        )
+
+        if wa_configured:
+            credits_to_deduct = 2
+            wa_credits = business_data.get('wa_credits', 0)
+            wa_count = business_data.get('wa_messages_count', 0)
+            whatsapp_usados = business_data.get('whatsapp_usados', 0)
+
+            if wa_credits >= credits_to_deduct:
+                supabase.table('negocios').update({"wa_credits": wa_credits - credits_to_deduct}).eq("id", business_id).execute()
+            else:
+                supabase.table('negocios').update({"wa_messages_count": wa_count + credits_to_deduct}).eq("id", business_id).execute()
+
+            supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + credits_to_deduct}).eq("id", business_id).execute()
+            background_tasks.add_task(send_order_wa_background, business_name, order, business_phone, twilio_config, slug)
         else:
-            supabase.table('negocios').update({"wa_messages_count": wa_count + credits_to_deduct}).eq("id", business_id).execute()
-
-        # Always increment whatsapp_usados (used for dashboard counter)
-        supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + credits_to_deduct}).eq("id", business_id).execute()
-
-        # Send WhatsApp notifications (Client + Business)
-        background_tasks.add_task(send_order_wa_background, business_name, order, business_phone, twilio_config, slug)
+            logger.info("WhatsApp no configurado: pedido guardado sin notificaciones ni descuento de créditos.")
 
         return order
     except Exception as e:
@@ -3024,8 +3000,11 @@ def send_order_wa_background(business_name: str, order: Order, business_phone: s
                 # Fallback to freeform text (only works within 24h window)
                 logger.warning(f"Template failed for client, trying freeform fallback...")
                 wa_message = format_order_summary_wa(business_name, order, slug=slug)
-                send_whatsapp_response(order.cliente_telefono, wa_message, twilio_config)
-                logger.info(f"WhatsApp freeform summary sent to client {order.cliente_telefono}")
+                fallback_sid = send_whatsapp_response(order.cliente_telefono, wa_message, twilio_config)
+                if fallback_sid:
+                    logger.info(f"WhatsApp freeform summary sent to client {order.cliente_telefono}: {fallback_sid}")
+                else:
+                    logger.warning(f"No se pudo enviar el resumen libre al cliente {order.cliente_telefono}")
         except Exception as wa_err:
             logger.error(f"Error sending WhatsApp to client: {wa_err}")
             logger.error(traceback.format_exc())
@@ -3046,8 +3025,11 @@ def send_order_wa_background(business_name: str, order: Order, business_phone: s
                 logger.warning(f"Template failed for business, trying freeform fallback...")
                 # Use same identical format for the business fallback so they see the exact structure they expect
                 biz_message = format_order_summary_wa(business_name, order, slug=slug)
-                send_whatsapp_response(business_phone, biz_message, twilio_config)
-                logger.info(f"WhatsApp freeform notification sent to business {business_phone}")
+                fallback_sid = send_whatsapp_response(business_phone, biz_message, twilio_config)
+                if fallback_sid:
+                    logger.info(f"WhatsApp freeform notification sent to business {business_phone}: {fallback_sid}")
+                else:
+                    logger.warning(f"No se pudo enviar la notificación libre al negocio {business_phone}")
         except Exception as wa_err:
             logger.error(f"Error sending WhatsApp to business: {wa_err}")
             logger.error(traceback.format_exc())
@@ -3236,97 +3218,163 @@ def notify_delivery_update_background(slug: str, order_id: str, type: str, data:
         logger.error(f"Error in delivery notification background: {str(e)}")
 
 
-async def process_inventory_for_order(order_id: str, sede_id: str, action: str):
+async def process_inventory_for_order(order_id: str, negocio_id: str, action: str):
+    """Descuenta/revierte inventario usando menu_item_ingredients + sede_inventory."""
     try:
+        order_res = supabase.table('pedidos').select('items').eq('id', order_id).execute()
+        if not order_res.data:
+            return
+        items = order_res.data[0].get('items') or []
+        if not items:
+            return
+
         if action == 'deduct':
-            # Check idempotency
-            check = supabase.table('inventory_transactions').select('id').eq('reference_id', order_id).eq('tipo', 'venta').execute()
-            if check.data:
-                logger.info(f"Inventory already deducted for order {order_id}")
+            already = (
+                supabase.table('inventory_transactions')
+                .select('id')
+                .eq('negocio_id', negocio_id)
+                .eq('tipo', 'venta')
+                .ilike('motivo', f'%{order_id}%')
+                .limit(1)
+                .execute()
+            )
+            if already.data:
+                logger.info(f"Inventario ya descontado para el pedido {order_id}")
                 return
-                
-            order_res = supabase.table('pedidos').select('items').eq('id', order_id).execute()
-            if not order_res.data: return
-            items = order_res.data[0].get('items', [])
-            
+
+            product_ids = [str(item.get('producto_id')) for item in items if item.get('producto_id')]
+            if not product_ids:
+                logger.info(f"Pedido {order_id} sin producto_id; no se descuenta inventario")
+                return
+
+            links_res = (
+                supabase.table('menu_item_ingredients')
+                .select('menu_item_id, ingredient_id, quantity, ingredients(name)')
+                .in_('menu_item_id', product_ids)
+                .execute()
+            )
+            links = links_res.data or []
+            if not links:
+                logger.info(f"Pedido {order_id} sin ingredientes asociados; no se descuenta inventario")
+                return
+
+            inv_res = (
+                supabase.table('sede_inventory')
+                .select('id, nombre, cantidad')
+                .eq('negocio_id', negocio_id)
+                .execute()
+            )
+            inventory = {
+                str(row.get('nombre') or '').strip().lower(): row
+                for row in (inv_res.data or [])
+            }
+
             for item in items:
-                prod_id = item.get('producto_id')
-                qty = item.get('cantidad', 1)
-                if not prod_id: continue
-                
-                recipe_res = supabase.table('global_recipes').select('id').eq('global_product_id', prod_id).execute()
-                if not recipe_res.data: continue
-                recipe_id = recipe_res.data[0]['id']
-                
-                ing_res = supabase.table('recipe_ingredients').select('global_ingredient_id, cantidad').eq('recipe_id', recipe_id).execute()
-                for ing in ing_res.data:
-                    ing_id = ing['global_ingredient_id']
-                    deduct_qty = float(ing['cantidad']) * float(qty)
-                    
-                    inv_res = supabase.table('sede_inventory').select('id, stock_actual').eq('sede_id', sede_id).eq('global_ingredient_id', ing_id).execute()
-                    if inv_res.data:
-                        new_stock = float(inv_res.data[0]['stock_actual']) - deduct_qty
-                        supabase.table('sede_inventory').update({'stock_actual': new_stock}).eq('id', inv_res.data[0]['id']).execute()
-                    else:
-                        supabase.table('sede_inventory').insert({
-                            'sede_id': sede_id,
-                            'global_ingredient_id': ing_id,
-                            'stock_actual': -deduct_qty
-                        }).execute()
-                        
+                product_id = str(item.get('producto_id') or '')
+                qty = float(item.get('cantidad') or 0)
+                if not product_id or qty <= 0:
+                    continue
+
+                for link in links:
+                    if str(link.get('menu_item_id')) != product_id:
+                        continue
+
+                    ingredient = link.get('ingredients') or {}
+                    name = str(ingredient.get('name') or '').strip().lower()
+                    inv = inventory.get(name)
+                    if not inv:
+                        continue
+
+                    link_qty = float(link.get('quantity') or 1)
+                    deduct_qty = link_qty * qty
+                    new_stock = float(inv.get('cantidad') or 0) - deduct_qty
+
+                    supabase.table('sede_inventory').update({
+                        'cantidad': new_stock,
+                    }).eq('id', inv['id']).execute()
+                    inv['cantidad'] = new_stock
+
                     supabase.table('inventory_transactions').insert({
-                        'sede_id': sede_id,
-                        'global_ingredient_id': ing_id,
+                        'id': str(uuid.uuid4()),
+                        'negocio_id': negocio_id,
+                        'inventory_id': inv['id'],
                         'tipo': 'venta',
                         'cantidad': -deduct_qty,
-                        'reference_id': order_id,
-                        'notas': f"Venta de producto {prod_id}"
+                        'motivo': f"Venta pedido {order_id} - {ingredient.get('name')}",
+                        'created_at': datetime.now(timezone.utc).isoformat(),
                     }).execute()
-                    
+
         elif action == 'revert':
-            check_deduct = supabase.table('inventory_transactions').select('id').eq('reference_id', order_id).eq('tipo', 'venta').execute()
-            if not check_deduct.data: return 
-                
-            check_revert = supabase.table('inventory_transactions').select('id').eq('reference_id', order_id).eq('tipo', 'reverso_cancelacion').execute()
-            if check_revert.data: return 
-                
-            trans_res = supabase.table('inventory_transactions').select('global_ingredient_id, cantidad').eq('reference_id', order_id).eq('tipo', 'venta').execute()
-            for trans in trans_res.data:
-                ing_id = trans['global_ingredient_id']
-                revert_qty = abs(float(trans['cantidad']))
-                
-                inv_res = supabase.table('sede_inventory').select('id, stock_actual').eq('sede_id', sede_id).eq('global_ingredient_id', ing_id).execute()
+            already_revert = (
+                supabase.table('inventory_transactions')
+                .select('id')
+                .eq('negocio_id', negocio_id)
+                .eq('tipo', 'reverso_cancelacion')
+                .ilike('motivo', f'%{order_id}%')
+                .limit(1)
+                .execute()
+            )
+            if already_revert.data:
+                return
+
+            sales_res = (
+                supabase.table('inventory_transactions')
+                .select('inventory_id, cantidad')
+                .eq('negocio_id', negocio_id)
+                .eq('tipo', 'venta')
+                .ilike('motivo', f'%{order_id}%')
+                .execute()
+            )
+            for sale in (sales_res.data or []):
+                inventory_id = sale.get('inventory_id')
+                revert_qty = abs(float(sale.get('cantidad') or 0))
+                if not inventory_id or revert_qty <= 0:
+                    continue
+
+                inv_res = (
+                    supabase.table('sede_inventory')
+                    .select('id, cantidad')
+                    .eq('id', inventory_id)
+                    .eq('negocio_id', negocio_id)
+                    .execute()
+                )
                 if inv_res.data:
-                    new_stock = float(inv_res.data[0]['stock_actual']) + revert_qty
-                    supabase.table('sede_inventory').update({'stock_actual': new_stock}).eq('id', inv_res.data[0]['id']).execute()
-                
+                    new_stock = float(inv_res.data[0].get('cantidad') or 0) + revert_qty
+                    supabase.table('sede_inventory').update({
+                        'cantidad': new_stock,
+                    }).eq('id', inventory_id).execute()
+
                 supabase.table('inventory_transactions').insert({
-                    'sede_id': sede_id,
-                    'global_ingredient_id': ing_id,
+                    'id': str(uuid.uuid4()),
+                    'negocio_id': negocio_id,
+                    'inventory_id': inventory_id,
                     'tipo': 'reverso_cancelacion',
                     'cantidad': revert_qty,
-                    'reference_id': order_id,
-                    'notas': "Reverso por cancelación de pedido"
+                    'motivo': f"Reverso pedido {order_id}",
+                    'created_at': datetime.now(timezone.utc).isoformat(),
                 }).execute()
-                
+
     except Exception as e:
-        logger.error(f"Error processing inventory for order {order_id}: {str(e)}")
+        logger.error(f"Error processing inventory for order {order_id}: {e}")
+
 
 @api_router.put("/orders/{slug}/{order_id}", response_model=Order)
-async def update_order(slug: str, order_id: str, data: OrderUpdate, background_tasks: BackgroundTasks):
+async def update_order(slug: str, order_id: str, data: OrderUpdate, background_tasks: BackgroundTasks, business: Business = Depends(get_current_business)):
     try:
-        response = supabase.table('negocios').select('id').eq('slug', slug).execute()
-        if not response.data:
-            raise HTTPException(status_code=404, detail="Negocio no encontrado")
-        business_id = response.data[0]['id']
-        
-        # Create update dict
-        update_data = {k: v for k, v in data.model_dump().items() if v is not None}
-        
+        if business.slug != slug:
+            raise HTTPException(status_code=403, detail="No autorizado")
+        business_id = business.id
+
+        # Create update dict (mode="json" convierte enums como OrderStatus a string)
+        update_data = {k: v for k, v in data.model_dump(mode="json").items() if v is not None}
+
         if not update_data:
              raise HTTPException(status_code=400, detail="No data to update")
-            
-        res = supabase.table('pedidos').update(update_data).eq('id', order_id).execute()
+
+        res = supabase.table('pedidos').update(update_data).match({
+            "id": order_id,
+            "negocio_id": business_id,
+        }).execute()
         if not res.data:
             raise HTTPException(status_code=404, detail="Pedido no encontrado")
             

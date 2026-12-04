@@ -1047,6 +1047,7 @@ export default function MenuPage() {
             // Payload liviano (< 1KB) para que siempre llegue al servidor desde cualquier red móvil
             const orderApiPayload = {
                 items: cart.map((item) => ({
+                    producto_id: item.productId || item.id,
                     nombre: item.nombre,
                     cantidad: item.quantity,
                     precio_unitario: item.precio,
@@ -1129,6 +1130,7 @@ export default function MenuPage() {
                 comprobante_nombre: paymentReceipt?.fileName || null,
                 created_at: new Date().toISOString(),
                 items: cart.map((item) => ({
+                    producto_id: item.productId || item.id,
                     nombre: item.nombre,
                     cantidad: item.quantity,
                     precio_unitario: item.precio,

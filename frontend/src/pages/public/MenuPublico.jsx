@@ -547,6 +547,7 @@ const MenuContent = () => {
         direccion: tipoPedido === 'delivery' ? direccion : null,
         distancia: tipoPedido === 'delivery' ? distancia : null,
         costo_envio: tipoPedido === 'delivery' ? costoEnvio : 0,
+        descuento_cupon: discount || 0,
         cliente_lat: customerInfo.lat || null,
         cliente_lng: customerInfo.lng || null,
         notas: [
@@ -1689,7 +1690,7 @@ const MenuContent = () => {
                   <div className="bg-gray-50 rounded-[2rem] p-6 mb-8 border border-gray-100">
                     <div className="flex justify-between items-center mb-4">
                       <span className="text-xs font-black text-[#618972] uppercase tracking-widest">Resumen Total</span>
-                      <span className="text-2xl font-black text-[#22C55E]">{formatCurrency(orderSuccess.total - (orderSuccess.discount || 0))}</span>
+                      <span className="text-2xl font-black text-[#22C55E]">{formatCurrency(orderSuccess.total)}</span>
                     </div>
                     {orderSuccess.discount > 0 && (
                       <p className="text-xs font-bold text-green-600 bg-green-50 px-3 py-1 rounded-full inline-block">
