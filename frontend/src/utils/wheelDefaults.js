@@ -1,6 +1,6 @@
 // Default configuration & helpers for the Temu-style Rewards Wheel (Ruleta de Recompensas)
 
-export const WHEEL_CONFIG_VERSION = 'vecos_wheel_v3';
+export const WHEEL_CONFIG_VERSION = 'vecos_wheel_v4';
 
 export const DEFAULT_WHEEL_SEGMENTS = [
   {
@@ -129,7 +129,7 @@ export function loadWheelConfigLocal() {
       const isCurrentVersion =
         parsed.version === WHEEL_CONFIG_VERSION &&
         Array.isArray(parsed.segmentos) &&
-        parsed.segmentos.length === 7;
+        parsed.segmentos.length > 0;
       const rawSegs = isCurrentVersion ? parsed.segmentos : DEFAULT_WHEEL_SEGMENTS;
       return {
         ...DEFAULT_WHEEL_CONFIG,
@@ -214,8 +214,11 @@ export function pickWeightedSegment(segments, todayHistory = [], excludeTypes = 
     .filter((item) => item.weight > 0);
 
   if (eligible.length === 0) {
-    // Fallback to the last segment (+5 Puntos) so the user never loses
-    const fallbackIdx = segments.length - 1;
+    // Nunca repetir "Un intento más" como fallback.
+    const safeIdx = segments.findIndex(
+      (seg) => !excludedSet.has(seg.tipo) && seg.tipo !== 'reintento'
+    );
+    const fallbackIdx = safeIdx >= 0 ? safeIdx : 0;
     return { segment: segments[fallbackIdx], index: fallbackIdx };
   }
 

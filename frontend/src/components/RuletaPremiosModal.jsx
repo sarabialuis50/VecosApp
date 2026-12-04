@@ -33,12 +33,23 @@ import { toast } from 'sonner';
 import {
   DEFAULT_WHEEL_CONFIG,
   loadWheelConfigLocal,
+  saveWheelConfigLocal,
   loadWheelHistoryLocal,
   saveWheelHistoryLocal,
   getTodayDateStr,
   generateCouponCode,
   pickWeightedSegment,
 } from '@/utils/wheelDefaults';
+
+const RAW_API =
+  (import.meta.env &&
+    (import.meta.env.VITE_API_URL ||
+      import.meta.env.VITE_BACKEND_URL ||
+      import.meta.env.REACT_APP_BACKEND_URL)) ||
+  (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com'
+    ? 'https://vecosapp.onrender.com/api'
+    : '/api');
+const API_BASE = RAW_API.endsWith('/api') ? RAW_API : `${RAW_API.replace(/\/+$/, '')}/api`;
 
 // Generador de efectos de sonido de ruleta con Web Audio API (sin archivos externos)
 const getWheelAudioCtx = (ctxRef) => {
@@ -288,6 +299,29 @@ export default function RuletaPremiosModal({
     resolveAuthenticatedPhone();
   }, [open, configOverride, previewMode, userPhone]);
 
+  // Cargar la configuración real del negocio para que la ruleta y el admin coincidan.
+  useEffect(() => {
+    if (!open || configOverride) return;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await axios.get(`${API_BASE}/loyalty/${slug}/wheel/config`, { timeout: 6000 });
+        if (!alive) return;
+        if (res.data && Array.isArray(res.data.segmentos) && res.data.segmentos.length > 0) {
+          const cfg = { ...DEFAULT_WHEEL_CONFIG, ...res.data };
+          setWheelConfig(cfg);
+          saveWheelConfigLocal(cfg);
+          if (!previewMode && phone) refreshLocalCustomerStatus(phone, cfg);
+        }
+      } catch {
+        // Si el backend no responde, se mantiene la configuración local.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [open, configOverride, slug, previewMode, phone]);
+
   const refreshLocalCustomerStatus = (rawPhone, cfgInput) => {
     const cfg = cfgInput || wheelConfig;
     const cleanPhone = String(rawPhone).replace(/\D/g, '');
@@ -361,7 +395,12 @@ export default function RuletaPremiosModal({
     const history = loadWheelHistoryLocal();
     const today = getTodayDateStr();
     const todayAll = history.filter((h) => h.fecha_dia === today);
+    const lastSpin = history.find((h) => h.telefono === cleanPhone && h.fecha_dia === today);
     const excludeTypes = rejectedDeliveryThisSession ? ['domicilio_gratis'] : [];
+    // Si el giro anterior fue "Un intento más", el siguiente no puede repetirlo.
+    if (lastSpin?.premio_tipo === 'reintento') {
+      excludeTypes.push('reintento');
+    }
     const { segment, index } = pickWeightedSegment(segments, todayAll, excludeTypes);
 
     // Calculate target rotation angle so pointer at 12 o'clock lands inside winning slice
@@ -426,7 +465,14 @@ export default function RuletaPremiosModal({
 
       // Caso especial: Un intento más -> NO consume el giro ni puntos
       if (segment.tipo === 'reintento') {
-        setWinResult(record);
+        const reintentoRecord = { ...record, modo: 'reintento', puntos_usados: 0 };
+        setWinResult(reintentoRecord);
+        if (!previewMode) {
+          // Se guarda con modo "reintento" para que el próximo giro sepa excluirlo.
+          saveWheelHistoryLocal([reintentoRecord, ...history]);
+          refreshLocalCustomerStatus(cleanPhone, cfg);
+          if (onSpinComplete) onSpinComplete(reintentoRecord);
+        }
         toast.success('🔄 ¡Ganaste un intento más! Puedes girar de nuevo gratis.');
         return;
       }

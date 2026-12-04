@@ -3659,6 +3659,7 @@ async def spin_wheel(slug: str, data: Dict[str, Any]):
     is_preview = bool(data.get("preview", False))
 
     user_today = [h for h in history if h.get("telefono") == clean_phone and h.get("fecha_dia") == today]
+    last_today = user_today[0] if user_today else None
     free_used = sum(1 for h in user_today if h.get("modo") == "gratis")
     points_used = sum(1 for h in user_today if h.get("modo") == "puntos")
     free_limit = int(cfg.get("tiros_gratis_dia", 1))
@@ -3687,11 +3688,25 @@ async def spin_wheel(slug: str, data: Dict[str, Any]):
         used = counts_today.get(seg.get("id"), 0)
         limit = int(seg.get("limite_diario", 999))
         prob = float(seg.get("probabilidad", 0))
+        # No repetir "Un intento más" en el giro inmediatamente siguiente.
+        if (
+            last_today
+            and last_today.get("premio_tipo") == "reintento"
+            and seg.get("tipo") == "reintento"
+        ):
+            continue
         if used < limit and prob > 0:
             eligible.append((idx, seg, prob))
 
     if not eligible:
-        chosen_idx, chosen_seg = len(segments) - 1, segments[-1]
+        safe_idx = next(
+            (
+                i for i, seg in enumerate(segments)
+                if seg.get("tipo") != "reintento"
+            ),
+            0,
+        )
+        chosen_idx, chosen_seg = safe_idx, segments[safe_idx]
     else:
         total_w = sum(w for _, _, w in eligible)
         r = _rand.uniform(0, total_w)
@@ -3703,7 +3718,7 @@ async def spin_wheel(slug: str, data: Dict[str, Any]):
                 break
 
     prefix_map = {"producto": "PREMIO", "descuento": f"DTO{chosen_seg.get('valor', 10)}", "multiplicador": "DOBLEPTS", "upgrade": "UPGRADE"}
-    coupon = None if chosen_seg.get("tipo") == "puntos" else f"VC-{prefix_map.get(chosen_seg.get('tipo'), 'VECO')}-{_rand.randint(1000, 9999)}"
+    coupon = None if chosen_seg.get("tipo") in ("puntos", "nada", "reintento") else f"VC-{prefix_map.get(chosen_seg.get('tipo'), 'VECO')}-{_rand.randint(1000, 9999)}"
     expires_at = (datetime.now(timezone.utc) + timedelta(hours=int(cfg.get("vigencia_horas", 48)))).isoformat()
 
     record = {
@@ -3717,19 +3732,23 @@ async def spin_wheel(slug: str, data: Dict[str, Any]):
         "premio_tipo": chosen_seg.get("tipo"),
         "premio_valor": chosen_seg.get("valor", 0),
         "codigo_cupon": coupon,
-        "modo": "puntos" if use_points else "gratis",
-        "puntos_usados": cost_points if use_points else 0,
-        "compra_minima": 0 if chosen_seg.get("tipo") == "puntos" else int(cfg.get("compra_minima_cupon", 20000)),
+        "modo": "reintento" if chosen_seg.get("tipo") == "reintento" else ("puntos" if use_points else "gratis"),
+        "puntos_usados": 0 if chosen_seg.get("tipo") == "reintento" else (cost_points if use_points else 0),
+        "compra_minima": 0 if chosen_seg.get("tipo") in ("puntos", "nada", "reintento") else int(cfg.get("compra_minima_cupon", 20000)),
         "expira_en": expires_at,
         "fecha_dia": today,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     if not is_preview:
         history.insert(0, record)
+
+    free_consumed = 0 if chosen_seg.get("tipo") == "reintento" or use_points else 1
+    points_consumed = 0 if chosen_seg.get("tipo") == "reintento" or not use_points else 1
+
     return {
         **record,
-        "tiros_gratis_restantes": 1 if is_preview else max(0, free_limit - (free_used + (0 if use_points else 1))),
-        "tiros_puntos_restantes": points_limit if is_preview else (max(0, points_limit - (points_used + (1 if use_points else 0))) if cfg.get("permitir_tiro_puntos", True) else 0),
+        "tiros_gratis_restantes": 1 if is_preview else max(0, free_limit - (free_used + free_consumed)),
+        "tiros_puntos_restantes": points_limit if is_preview else (max(0, points_limit - (points_used + points_consumed)) if cfg.get("permitir_tiro_puntos", True) else 0),
     }
 
 
