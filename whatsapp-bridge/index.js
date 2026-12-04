@@ -26,7 +26,28 @@ const state = {
   connectedName: null,
   lastError: null,
   messagesHandled: 0,
+  messagesSent: 0,
 };
+
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    let data = '';
+    req.on('data', (chunk) => {
+      data += chunk;
+      if (data.length > 1_000_000) {
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(data ? JSON.parse(data) : {});
+      } catch {
+        resolve({});
+      }
+    });
+    req.on('error', () => resolve({}));
+  });
+}
 
 let activeSock = null;
 const processedIds = new Set();
@@ -255,7 +276,7 @@ function renderHtml() {
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Bridge-Token');
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -270,10 +291,57 @@ const server = http.createServer(async (req, res) => {
       connectedPhone: state.connectedPhone,
       connectedName: state.connectedName,
       messagesHandled: state.messagesHandled,
+      messagesSent: state.messagesSent,
       hasQr: Boolean(state.qrDataUrl),
       qrDataUrl: state.qrDataUrl,
       lastError: state.lastError,
     }));
+    return;
+  }
+
+  if (req.method === 'POST' && req.url === '/send') {
+    if (BRIDGE_TOKEN) {
+      const provided = String(req.headers['x-bridge-token'] || '').trim();
+      if (provided !== BRIDGE_TOKEN) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'invalid_bridge_token' }));
+        return;
+      }
+    }
+
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').replace(/\D/g, '');
+    const message = String(body.message || '').trim();
+
+    if (!to || !message) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'to_and_message_required' }));
+      return;
+    }
+
+    if (!activeSock || state.status !== 'connected') {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'whatsapp_not_connected', status: state.status }));
+      return;
+    }
+
+    let phone = to;
+    if (phone.length === 10 && phone.startsWith('3')) {
+      phone = `57${phone}`;
+    }
+    const jid = `${phone}@s.whatsapp.net`;
+
+    try {
+      const sent = await activeSock.sendMessage(jid, { text: message });
+      state.messagesSent += 1;
+      console.log(`[Backend -> WhatsApp] +${phone}: ${message.slice(0, 80)}...`);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, id: sent?.key?.id || null }));
+    } catch (err) {
+      console.error('[WhatsApp Bridge] Error enviando mensaje saliente:', err);
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'send_failed', detail: String(err?.message || err) }));
+    }
     return;
   }
 

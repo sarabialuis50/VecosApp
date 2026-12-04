@@ -191,9 +191,6 @@ const ConfiguracionPage = () => {
         ai_saludo: '',
         ai_conocimiento: '',
 
-        twilio_sid: '',
-        twilio_token: '',
-        twilio_number: '',
         datos_pago: {
             nequi: { numero: '', qr_url: '' },
             daviplata: { numero: '', qr_url: '' },
@@ -703,7 +700,6 @@ const ConfiguracionPage = () => {
             'nombre', 'descripcion', 'direccion', 'telefono', 'horarios', 'slogan',
             'banner_url', 'logo_url',
             'ai_habilitado', 'ai_personalidad', 'ai_saludo', 'ai_conocimiento',
-            'twilio_sid', 'twilio_token', 'twilio_number',
             'banner_tag', 'banner_title', 'banner_description'
         ];
 

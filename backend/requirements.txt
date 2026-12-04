@@ -24,6 +24,5 @@ python-multipart>=0.0.9
 # Removed emergentintegrations and jq as they are not used and cause build failures
 # Motor IA: DeepSeek y OpenAI usan el SDK de openai
 openai>=1.12.0
-twilio>=8.12.0
 mercadopago>=2.2.0
 httpx>=0.27.0

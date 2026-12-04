@@ -414,7 +414,7 @@ export default function PreciosPage() {
                             />
                             <FaqItem
                                 question="¿Por qué las campañas tienen un costo extra?"
-                                answer="Al enviar campañas masivas de marketing, Meta (dueño de WhatsApp) cobra una tarifa significativamente más alta por cada conversación iniciada. Tu pago cubre estos costos de Meta + la infraestructura segura de Twilio + nuestra plataforma de envío masivo."
+                                answer="Al enviar campañas masivas de marketing, Meta (dueño de WhatsApp) cobra una tarifa por cada conversación iniciada. Tu pago cubre esos costos de Meta y la infraestructura de envío masivo de la plataforma."
                             />
                             <FaqItem
                                 question="¿Necesito un número de WhatsApp propio?"

@@ -51,7 +51,6 @@ import {
     getCouponsForUser,
     validateCouponCode,
     markCouponAsUsed,
-    getMinDeliveryCost,
     PENDING_COUPON_KEY,
 } from '@/utils/wheelDefaults';
 import { repairProductImages } from '@/utils/apiHelpers';
@@ -830,11 +829,15 @@ export default function MenuPage() {
         .filter((item) => item.categoria !== 'Bebidas')
         .reduce((acc, item) => acc + item.quantity, 0);
     const icoporTotal = needsIcopor && icoporPrice > 0 ? icoporEligibleCount * icoporPrice : 0;
+    const baseDeliveryFee = checkoutData.tipo_servicio === 'domicilio'
+        ? Math.max(0, Number(businessConfig?.costo_minimo_domicilio || 0))
+        : 0;
+    const deliveryFee = appliedCoupon?.freeDelivery ? 0 : baseDeliveryFee;
 
     const discountAmount = appliedCoupon?.coupon?.premio_tipo === 'descuento'
         ? Math.round((cartTotal * Number(appliedCoupon.coupon.premio_valor || 0)) / 100)
         : 0;
-    const finalTotal = Math.max(0, cartTotal - discountAmount) + icoporTotal;
+    const finalTotal = Math.max(0, cartTotal - discountAmount) + icoporTotal + deliveryFee;
 
     // Load active wheel coupons and auto-apply pending coupon from Profile
     useEffect(() => {
@@ -905,15 +908,17 @@ export default function MenuPage() {
 
     const [menuProducts, setMenuProducts] = useState(loadClientMenuProducts);
     const [menuIngredients, setMenuIngredients] = useState(loadMenuIngredientsLocal);
+    const [businessConfig, setBusinessConfig] = useState(null);
     const [selectedIngredients, setSelectedIngredients] = useState({});
 
     useEffect(() => {
         let alive = true;
         const loadServerMenu = async () => {
             try {
-                const [productsRes, ingredientsRes] = await Promise.all([
+                const [productsRes, ingredientsRes, businessRes] = await Promise.all([
                     axios.get(`${API_BASE}/products/${BUSINESS_INFO.slug}`),
                     axios.get(`${API_BASE}/menu-ingredients`),
+                    axios.get(`${API_BASE}/business/${BUSINESS_INFO.slug}`),
                 ]);
                 if (!alive) return;
                 if (Array.isArray(productsRes.data) && productsRes.data.length > 0) {
@@ -921,6 +926,9 @@ export default function MenuPage() {
                 }
                 if (Array.isArray(ingredientsRes.data)) {
                     setMenuIngredients(ingredientsRes.data);
+                }
+                if (businessRes.data && typeof businessRes.data === 'object') {
+                    setBusinessConfig(businessRes.data);
                 }
             } catch (err) {
                 console.warn('No se pudo cargar el menú del servidor; usando respaldo local.', err);
@@ -1059,7 +1067,7 @@ export default function MenuPage() {
                 tipo: mappedTipo,
                 metodo_pago: checkoutData.metodo_pago,
                 direccion: checkoutData.tipo_servicio === 'domicilio' ? checkoutData.direccion.trim() : null,
-                costo_envio: 0,
+                costo_envio: deliveryFee,
                 notas: [couponNote, paymentReceipt ? `Comprobante adjuntado (${paymentReceipt.fileName || 'recibo'})` : null].filter(Boolean).join(' | '),
                 mesa_numero: checkoutData.tipo_servicio === 'mesa' ? parseInt(String(checkoutData.mesa_numero).replace(/\D/g, '') || '1', 10) : null,
                 comprobante_nombre: paymentReceipt?.fileName || null,
@@ -1120,7 +1128,7 @@ export default function MenuPage() {
                 descuento_cupon: appliedCoupon?.discountAmount || 0,
                 domicilio_gratis: Boolean(appliedCoupon?.freeDelivery && checkoutData.tipo_servicio === 'domicilio'),
                 domicilio_gratis_valor: (appliedCoupon?.freeDelivery && checkoutData.tipo_servicio === 'domicilio')
-                    ? Math.max(Number(checkoutData.costo_envio_estimado || 0), getMinDeliveryCost())
+                    ? baseDeliveryFee
                     : 0,
                 costo_regalo_ruleta: appliedCoupon?.isGift ? Number(appliedCoupon?.giftCost || 0) : 0,
                 cupon_ruleta: appliedCoupon?.coupon?.codigo_cupon || null,
@@ -2297,8 +2305,13 @@ export default function MenuPage() {
                                                         </div>
                                                     )
                                                 )}
-                                                {checkoutData.tipo_servicio === 'domicilio' && (
-                                                    <div className="flex justify-between text-sm font-medium"><span>Envío</span><span className="text-[#C86414]">GRATIS</span></div>
+                                                                                {checkoutData.tipo_servicio === 'domicilio' && (
+                                                    <div className="flex justify-between text-sm font-medium">
+                                                        <span>Envío</span>
+                                                        <span className="text-[#C86414]">
+                                                            {deliveryFee > 0 ? formatCurrency(deliveryFee) : 'GRATIS'}
+                                                        </span>
+                                                    </div>
                                                 )}
                                                 <div className="pt-2 border-t border-gray-200 flex justify-between text-lg font-black text-gray-900"><span>Total</span><span>{formatCurrency(finalTotal)}</span></div>
                                             </div>

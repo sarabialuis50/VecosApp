@@ -2,7 +2,6 @@
 
 Incluye:
 - Rate limiting en memoria (por IP y/o clave arbitraria).
-- Validación de firma de Twilio para webhooks.
 - Autenticación del puente local de WhatsApp.
 - Validación de firma de MercadoPago.
 - Generación de OTP criptográficamente segura.
@@ -98,39 +97,6 @@ def generate_otp() -> str:
 def hash_otp(otp: str) -> str:
     """Hash estable para almacenar OTP sin texto plano."""
     return hashlib.sha256(str(otp).strip().encode("utf-8")).hexdigest()
-
-
-# ---------------------------------------------------------------------------
-# Firma de Twilio
-# ---------------------------------------------------------------------------
-
-
-def _public_url(request: Request) -> str:
-    """Reconstruye la URL pública teniendo en cuenta proxies."""
-    proto = request.headers.get("x-forwarded-proto")
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-    if proto and host:
-        url = f"{proto}://{host}{request.url.path}"
-    else:
-        url = str(request.url)
-    if request.url.query:
-        url = f"{url.split('?')[0]}?{request.url.query}"
-    return url
-
-
-def validate_twilio_signature(request: Request, params: dict, auth_token: str) -> bool:
-    """Valida ``X-Twilio-Signature``. Devuelve False si falta token o firma."""
-    signature = request.headers.get("x-twilio-signature", "")
-    if not auth_token or not signature:
-        return False
-    try:
-        from twilio.request_validator import RequestValidator
-
-        validator = RequestValidator(auth_token)
-        return bool(validator.validate(_public_url(request), params, signature))
-    except Exception as exc:  # pragma: no cover - defensivo
-        logger.warning("No se pudo validar la firma de Twilio: %s", exc)
-        return False
 
 
 # ---------------------------------------------------------------------------

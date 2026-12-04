@@ -93,6 +93,5 @@ whatsapp-bridge/auth_info/
 # Logs y archivos temporales con posibles credenciales de pruebas
 *.log
 keys.txt
-backend/twilio_log.txt
 backend/debug_ai_error.txt
 backend/test_*_out.txt

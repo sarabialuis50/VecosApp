@@ -5,12 +5,12 @@ import logging
 from typing import Dict, Any, List, Optional
 import json
 from datetime import datetime, timezone
+import requests
 from openai import OpenAI
-from twilio.rest import Client
 from supabase import create_client, Client as SupabaseClient
 from ai_base import get_shared_instructions, get_fallback_message
 from dotenv import load_dotenv
-from whatsapp_templates import get_template_data  # Nueva importación
+from whatsapp_templates import build_whatsapp_text
 
 load_dotenv()
 
@@ -37,20 +37,37 @@ try:
 except Exception as e:
     supabase = None
 
-logger.info(f"ENV CHECK: TWILIO_ACCOUNT_SID={'SET' if os.environ.get('TWILIO_ACCOUNT_SID') else 'MISSING'}")
-logger.info(f"ENV CHECK: TWILIO_AUTH_TOKEN={'SET' if os.environ.get('TWILIO_AUTH_TOKEN') else 'MISSING'}")
-logger.info(f"ENV CHECK: TWILIO_WHATSAPP_NUMBER={'SET' if os.environ.get('TWILIO_WHATSAPP_NUMBER') else 'MISSING'}")
+WHATSAPP_BRIDGE_URL = (os.environ.get("WHATSAPP_BRIDGE_URL") or "").rstrip("/")
+WHATSAPP_BRIDGE_TOKEN = (os.environ.get("WHATSAPP_BRIDGE_TOKEN") or "").strip()
 
-# Initialize Twilio (credenciales del negocio)
-GLOBAL_TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID")
-GLOBAL_TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
-GLOBAL_TWILIO_NUMBER = os.environ.get("TWILIO_WHATSAPP_NUMBER")
 
-logger.info(f"Twilio Config Loaded: SID={str(GLOBAL_TWILIO_SID)[:6]}... Number={GLOBAL_TWILIO_NUMBER}")
+def is_bridge_configured() -> bool:
+    return bool(WHATSAPP_BRIDGE_URL)
 
-def get_twilio_client(sid: str = None, token: str = None):
-    """Returns a Twilio client using provided credentials or global defaults"""
-    return Client(sid or GLOBAL_TWILIO_SID, token or GLOBAL_TWILIO_AUTH_TOKEN)
+
+def send_whatsapp_bridge(to_number: str, body: str) -> Optional[str]:
+    """Envía un mensaje de texto por el puente local de WhatsApp (Baileys)."""
+    if not body or not WHATSAPP_BRIDGE_URL:
+        return None
+    try:
+        headers = {"Content-Type": "application/json"}
+        if WHATSAPP_BRIDGE_TOKEN:
+            headers["X-Bridge-Token"] = WHATSAPP_BRIDGE_TOKEN
+        response = requests.post(
+            f"{WHATSAPP_BRIDGE_URL}/send",
+            json={"to": str(to_number), "message": str(body)},
+            headers=headers,
+            timeout=15,
+        )
+        if response.ok:
+            data = response.json() if response.content else {}
+            return data.get("id") or "sent"
+        logger.error(
+            f"Puente WhatsApp respondió HTTP {response.status_code}: {response.text[:300]}"
+        )
+    except Exception as e:
+        logger.error(f"Error enviando WhatsApp por el puente: {e}")
+    return None
 
 SYSTEM_PROMPT = """
 Eres Veco's Bot, el asistente virtual del restaurante. Tu objetivo es ayudar a los clientes a realizar pedidos de manera eficiente y amigable.
@@ -894,13 +911,6 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
         business_name = biz_data['nombre']
         business_phone = biz_data.get('whatsapp') or biz_data.get('telefono')
         
-        # Twilio Config
-        twilio_config = {
-            "sid": biz_data.get('twilio_sid'),
-            "token": biz_data.get('twilio_token'),
-            "number": biz_data.get('twilio_number')
-        } if biz_data.get('twilio_sid') else None
-
         # 1. Calculate Total
         items = args.get('items', [])
         total = sum(item.get('precio', 0) * item.get('cantidad', 1) for item in items)
@@ -935,24 +945,10 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
         res = supabase.table('pedidos').insert(order_data).execute()
         order_id = res.data[0]['id'] if res.data else "new_order"
 
-        # 3. Actualizar contador de uso y enviar notificaciones (sólo si Twilio está configurado)
-        wa_configured = bool(
-            (twilio_config and twilio_config.get('sid') and twilio_config.get('token'))
-            or (os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN"))
-        )
-        if wa_configured:
-            wa_credits = biz_data.get('wa_credits', 0)
-            wa_count = biz_data.get('wa_messages_count', 0)
+        # 3. Enviar notificaciones sólo si el puente de WhatsApp está configurado.
+        if is_bridge_configured():
             whatsapp_usados = biz_data.get('whatsapp_usados', 0)
-            credits_to_deduct = 2
-            
-            # Always increment whatsapp_usados (used for dashboard counter)
-            supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + credits_to_deduct}).eq("id", negocio_id).execute()
-            
-            if wa_credits >= credits_to_deduct:
-                supabase.table('negocios').update({"wa_credits": wa_credits - credits_to_deduct}).eq("id", negocio_id).execute()
-            else:
-                supabase.table('negocios').update({"wa_messages_count": wa_count + credits_to_deduct}).eq("id", negocio_id).execute()
+            supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + 2}).eq("id", negocio_id).execute()
 
             # 4. Send Notifications using approved template
             # Format date in 12h format (am/pm) as requested (using local time)
@@ -1057,7 +1053,6 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
                 send_whatsapp_template(
                     to_number=client_phone,
                     template_key="resumen_pedido",
-                    custom_config=twilio_config,
                     **template_kwargs
                 )
                 
@@ -1065,7 +1060,6 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
                 send_whatsapp_template(
                     to_number=business_phone,
                     template_key="resumen_pedido",
-                    custom_config=twilio_config,
                     **template_kwargs
                 )
 
@@ -1147,146 +1141,23 @@ async def register_customer(negocio_id: str, nombre: str, email: str, telefono: 
         return json.dumps({"status": "error", "message": f"Lo siento, hubo un error al registrarte: {str(e)}"})
 
 async def send_whatsapp_message(to_number: str, body: str):
-    """
-    Función reutilizable para enviar mensajes de WhatsApp usando la cuenta VecoSaaS.
-    to_number: número en formato E.164 (+57xxxxxxxxxx) sin el prefijo 'whatsapp:'
-    """
-    try:
-        client = Client(GLOBAL_TWILIO_SID, GLOBAL_TWILIO_AUTH_TOKEN)
-        
-        # Asegurar formato E.164 (+...) y luego whatsapp:
-        clean_to = str(to_number).strip().replace('whatsapp:', '').replace(' ', '').replace('+', '')
-        
-        # Validar si es un número de Colombia (10 dígitos empezando por 3)
-        if len(clean_to) == 10 and clean_to.startswith('3'):
-            formatted_to_e164 = f"+57{clean_to}"
-        elif len(clean_to) == 12 and clean_to.startswith('57'):
-            formatted_to_e164 = f"+{clean_to}"
-        else:
-            formatted_to_e164 = f"+{clean_to}" if not str(to_number).startswith('+') else str(to_number)
+    """Envía un mensaje de texto por el puente de WhatsApp."""
+    return send_whatsapp_bridge(to_number, body)
 
-        formatted_to = f"whatsapp:{formatted_to_e164}"
-        logger.info(f"Twilio Send Attempt: From={GLOBAL_TWILIO_NUMBER} To={formatted_to} Body={body}")
-        
-        message = client.messages.create(
-            from_=GLOBAL_TWILIO_NUMBER,
-            body=body,
-            to=formatted_to
-        )
-        logger.info(f"Mensaje enviado a {to_number} [VecoSaaS]: {message.sid}")
-        return message
-    except Exception as e:
-        logger.error(f"Error en send_whatsapp_message: {e}")
-        raise e
 
 def send_whatsapp_response(to_number: str, body: str, custom_config: Dict[str, Any] = None):
-    """
-    Sends a WhatsApp message using custom business credentials or global fallback (VecoSaaS).
-    custom_config: { 'sid': str, 'token': str, 'number': str }
-    """
-    try:
-        # 1. Determine which credentials to use
-        sid = custom_config.get('sid') if custom_config else None
-        token = custom_config.get('token') if custom_config else None
-        from_number = custom_config.get('number') if custom_config else GLOBAL_TWILIO_NUMBER
-        
-        # 2. Initialize Client
-        client = get_twilio_client(sid, token)
-        
-        # 3. Sanitize and format destination number
-        clean_number = to_number.replace(' ', '').replace('+', '').replace('-', '')
-        
-        # Default to Colombia (+57) if 10 digits
-        if len(clean_number) == 10 and clean_number.startswith('3'):
-            formatted_number = f"+57{clean_number}"
-        elif len(clean_number) == 12 and clean_number.startswith('57'):
-            formatted_number = f"+{clean_number}"
-        else:
-            # Fallback
-            formatted_number = f"+{clean_number}" if not to_number.startswith('+') else to_number
+    """Compatibilidad: envía texto por el puente; custom_config ya no se usa."""
+    return send_whatsapp_bridge(to_number, body)
 
-        # 4. Send Message
-        message = client.messages.create(
-            from_=from_number if from_number.startswith('whatsapp:') else f"whatsapp:{from_number}",
-            body=body,
-            to=f"whatsapp:{formatted_number}"
-        )
-        logger.info(f"Mensaje enviado a {formatted_number} [SID: {sid or 'Global'}]: {message.sid}")
-        return message.sid
-    except Exception as e:
-        logger.error(f"Error enviando respuesta WA a {to_number}: {e}")
-        return None
 
 def send_whatsapp_template(to_number: str, template_key: str, custom_config: Dict[str, Any] = None, **kwargs):
-    """
-    Envía un mensaje usando las nuevas plantillas de Twilio aprobadas.
-    Si la plantilla no tiene un SID configurado, intenta enviar un fallback de texto.
-    """
-    try:
-        content_sid, content_variables = get_template_data(template_key, **kwargs)
-        
-        if not content_sid:
-            logger.warning(f"Template {template_key} sin SID configurado. Usando fallback de texto.")
-            return None
-
-        sid = custom_config.get('sid') if custom_config else None
-        token = custom_config.get('token') if custom_config else None
-        from_number = custom_config.get('number') if custom_config else GLOBAL_TWILIO_NUMBER
-        
-        client = get_twilio_client(sid, token)
-        
-        # Formatear número (misma lógica que send_whatsapp_response)
-        clean_number = to_number.replace(' ', '').replace('+', '').replace('-', '').replace('whatsapp:', '')
-        
-        # Log destination for debugging
-        logger.info(f"Target number: {to_number} -> Cleaned: {clean_number}")
-
-        # Default to Colombia (+57) if 10 digits starting with 3
-        if len(clean_number) == 10 and clean_number.startswith('3'):
-            formatted_to = f"whatsapp:+57{clean_number}"
-        elif len(clean_number) == 12 and clean_number.startswith('57'):
-            formatted_to = f"whatsapp:+{clean_number}"
-        else:
-            formatted_to = f"whatsapp:+{clean_number if clean_number.startswith('+') else ('+' + clean_number)}"
-
-        # Twilio SDK 9.x expects a DICT for content_variables, but some versions/proxies might want a JSON string.
-        # We ensure it's a dict and all values are strings.
-        final_variables = {}
-        if isinstance(content_variables, dict):
-            final_variables = {str(k): str(v) for k, v in content_variables.items()}
-        elif isinstance(content_variables, str):
-            try:
-                final_variables = json.loads(content_variables)
-            except Exception:
-                final_variables = {"1": content_variables}
-
-        logger.info(f"Sending Template {template_key} to {formatted_to} (Content SID: {content_sid}) from {from_number}")
-        logger.info(f"Variables for {template_key}: {json.dumps(final_variables, indent=2)}")
-        
-        # Important: content_variables MUST be a JSON string if using REST directly, 
-        # but in many modern SDK versions passing a DICT is preferred. 
-        # However, to be 100% safe across versions, a JSON string is often the most reliable way 
-        # IF the SDK doesn't auto-convert. Let's try sending the dict directly as requested by modern docs.
-        try:
-            message = client.messages.create(
-                from_=from_number if from_number.startswith('whatsapp:') else f"whatsapp:{from_number}",
-                to=formatted_to,
-                content_sid=content_sid,
-                content_variables=json.dumps(final_variables) # Ensuring it's a clean JSON string for safety
-            )
-            logger.info(f"Plantilla {template_key} enviada exitosamente a {to_number}. Twilio SID: {message.sid}")
-            return message.sid
-        except Exception as twilio_err:
-            logger.error(f"TWILIO API ERROR sending template {template_key} to {to_number}: {twilio_err}")
-            # Log the specific error message from Twilio if available
-            if hasattr(twilio_err, 'message'):
-                logger.error(f"Twilio Message: {twilio_err.message}")
-            if hasattr(twilio_err, 'code'):
-                logger.error(f"Twilio Error Code: {twilio_err.code}")
-            return None
-    except Exception as e:
-        logger.error(f"Error enviando plantilla {template_key} a {to_number}: {e}")
+    """Construye el texto del mensaje y lo envía por el puente de WhatsApp."""
+    body = build_whatsapp_text(template_key, **kwargs)
+    if not body:
+        logger.warning(f"No se pudo construir el mensaje '{template_key}'")
         return None
+    return send_whatsapp_bridge(to_number, body)
+
 
 # Export for external use
 __all__ = ['send_whatsapp_response', 'send_whatsapp_message', 'process_whatsapp_message', 'get_or_create_conversation', 'send_whatsapp_template']

@@ -1,5 +1,6 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Query, WebSocket, WebSocketDisconnect, File, UploadFile, Form
 import random
+import re
 from pydantic import BaseModel
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
@@ -42,6 +43,7 @@ from whatsapp_agent import (
     send_whatsapp_message,
     get_or_create_conversation,
     send_whatsapp_template,
+    is_bridge_configured,
 )
 
 from models import Business, BusinessCreate, BusinessLogin, BusinessPublic, BusinessAnalytics, DailyStats, MonthlyAnalytics
@@ -65,7 +67,6 @@ from security import (
     hash_otp,
     require_bridge_token,
     validate_mercadopago_signature,
-    validate_twilio_signature,
 )
 
 # Supabase connection (Optional / Standalone fallback)
@@ -1077,7 +1078,7 @@ async def update_business(slug: str, data: Dict[str, Any], business: Business = 
         'precio_km', 'costo_minimo_domicilio', 'lat', 'lng',
         'metodos_pago', 'datos_pago', 'metodos_entrega',
         'ai_habilitado', 'ai_personalidad', 'ai_saludo', 'ai_conocimiento',
-        'ai_use_modal', 'google_maps_review_url', 'twilio_sid', 'twilio_token', 'twilio_number', 'abierto',
+        'ai_use_modal', 'google_maps_review_url', 'abierto',
         'instagram_url', 'facebook_url', 'tiktok_url',
         'cocinas_duales_activo'
     ]
@@ -2685,13 +2686,6 @@ async def create_order(slug: str, data: OrderCreate, background_tasks: Backgroun
         business_name = business_data['nombre']
         business_phone = business_data.get('whatsapp') or business_data.get('telefono')
         
-        # Twilio Config for this business
-        twilio_config = {
-            "sid": business_data.get('twilio_sid'),
-            "token": business_data.get('twilio_token'),
-            "number": business_data.get('twilio_number')
-        } if business_data.get('twilio_sid') else None
-
         # Restaurante único (Veco's Restaurante): sin límites mensuales de pedidos por plan.
 
         # Calculate total (items + envío + icopor - descuento del cupón)
@@ -2752,28 +2746,13 @@ async def create_order(slug: str, data: OrderCreate, background_tasks: Backgroun
 
         # La fidelización se acredita cuando el pedido pasa a "entregado".
 
-        # 2. Notificaciones WhatsApp (Cliente + Negocio)
-        # Sólo se descuentan créditos y se encola el envío si Twilio está configurado.
-        wa_configured = bool(
-            (twilio_config and twilio_config.get('sid') and twilio_config.get('token'))
-            or (os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN"))
-        )
-
-        if wa_configured:
-            credits_to_deduct = 2
-            wa_credits = business_data.get('wa_credits', 0)
-            wa_count = business_data.get('wa_messages_count', 0)
+        # 2. Notificaciones WhatsApp (Cliente + Negocio) vía puente Baileys
+        if is_bridge_configured():
             whatsapp_usados = business_data.get('whatsapp_usados', 0)
-
-            if wa_credits >= credits_to_deduct:
-                supabase.table('negocios').update({"wa_credits": wa_credits - credits_to_deduct}).eq("id", business_id).execute()
-            else:
-                supabase.table('negocios').update({"wa_messages_count": wa_count + credits_to_deduct}).eq("id", business_id).execute()
-
-            supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + credits_to_deduct}).eq("id", business_id).execute()
-            background_tasks.add_task(send_order_wa_background, business_name, order, business_phone, twilio_config, slug)
+            supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + 2}).eq("id", business_id).execute()
+            background_tasks.add_task(send_order_wa_background, business_name, order, business_phone, slug)
         else:
-            logger.info("WhatsApp no configurado: pedido guardado sin notificaciones ni descuento de créditos.")
+            logger.info("Puente de WhatsApp no configurado: pedido guardado sin notificaciones.")
 
         return order
     except Exception as e:
@@ -2868,7 +2847,7 @@ def reverse_geocode_address(direccion: str) -> str:
     
     return direccion
 
-def send_order_wa_background(business_name: str, order: Order, business_phone: str = None, twilio_config: Dict[str, Any] = None, slug: str = None):
+def send_order_wa_background(business_name: str, order: Order, business_phone: str = None, slug: str = None):
     """Send order notifications to Client and Business using approved templates"""
     
     # Format date in 12h format (am/pm) as requested, adjusted for Colombia (GMT-5)
@@ -2991,7 +2970,6 @@ def send_order_wa_background(business_name: str, order: Order, business_phone: s
             result = send_whatsapp_template(
                 to_number=order.cliente_telefono,
                 template_key="resumen_pedido",
-                custom_config=twilio_config,
                 **template_kwargs
             )
             if result:
@@ -3000,7 +2978,7 @@ def send_order_wa_background(business_name: str, order: Order, business_phone: s
                 # Fallback to freeform text (only works within 24h window)
                 logger.warning(f"Template failed for client, trying freeform fallback...")
                 wa_message = format_order_summary_wa(business_name, order, slug=slug)
-                fallback_sid = send_whatsapp_response(order.cliente_telefono, wa_message, twilio_config)
+                fallback_sid = send_whatsapp_response(order.cliente_telefono, wa_message)
                 if fallback_sid:
                     logger.info(f"WhatsApp freeform summary sent to client {order.cliente_telefono}: {fallback_sid}")
                 else:
@@ -3015,7 +2993,6 @@ def send_order_wa_background(business_name: str, order: Order, business_phone: s
             result = send_whatsapp_template(
                 to_number=business_phone,
                 template_key="resumen_pedido",
-                custom_config=twilio_config,
                 **template_kwargs
             )
             if result:
@@ -3025,7 +3002,7 @@ def send_order_wa_background(business_name: str, order: Order, business_phone: s
                 logger.warning(f"Template failed for business, trying freeform fallback...")
                 # Use same identical format for the business fallback so they see the exact structure they expect
                 biz_message = format_order_summary_wa(business_name, order, slug=slug)
-                fallback_sid = send_whatsapp_response(business_phone, biz_message, twilio_config)
+                fallback_sid = send_whatsapp_response(business_phone, biz_message)
                 if fallback_sid:
                     logger.info(f"WhatsApp freeform notification sent to business {business_phone}: {fallback_sid}")
                 else:
@@ -3067,25 +3044,15 @@ def notify_delivery_update_background(slug: str, order_id: str, type: str, data:
         if not res_biz.data: return
         biz = res_biz.data[0]
         negocio_id = biz['id']
-        wa_count = biz.get('wa_messages_count', 0)
-        wa_credits = biz.get('wa_credits', 0)
+
+        if not is_bridge_configured():
+            logger.info("Puente de WhatsApp no configurado; sin notificaciones de reparto.")
+            return
+
         whatsapp_usados = biz.get('whatsapp_usados', 0)
-        
         frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:3000")
-        
-        # Limpieza de teléfonos y logs previos
+
         logger.info(f"--- DELIVERY_NOTIF_START: {type} para Pedido {order_id} ---")
-        
-        twilio_config = {
-            "sid": biz.get('twilio_sid'),
-            "token": biz.get('twilio_token'),
-            "number": biz.get('twilio_number')
-        } if biz.get('twilio_sid') else None
-        
-        if twilio_config:
-            logger.info(f"Usando configuración custom de Twilio: {twilio_config['sid'][:6]}...")
-        else:
-            logger.info("Usando configuración Global de Twilio")
 
         if type == 'assignment':
             # Notificación al Repartidor Y al Cliente (Asignación)
@@ -3125,7 +3092,6 @@ def notify_delivery_update_background(slug: str, order_id: str, type: str, data:
                 res_tmpl = send_whatsapp_template(
                     to_number=rep_phone,
                     template_key="asignacion_repartidor",
-                    custom_config=twilio_config,
                     link_seguimiento=link_repartidor,
                     **common_params
                 )
@@ -3144,7 +3110,6 @@ def notify_delivery_update_background(slug: str, order_id: str, type: str, data:
                 res_tmpl_cust = send_whatsapp_template(
                     to_number=cust_phone,
                     template_key="seguimiento_cliente",
-                    custom_config=twilio_config,
                     link_seguimiento=link_cliente,
                     **common_params
                 )
@@ -3156,15 +3121,9 @@ def notify_delivery_update_background(slug: str, order_id: str, type: str, data:
             else:
                 logger.warning(f"Cliente sin teléfono registrado")
             
-            # 3. Deduct credits for messages sent (assignment = 2 messages: repartidor + cliente)
+            # 3. Contador de uso (sin cargos: el puente Baileys no cobra por mensaje)
             if messages_sent > 0:
-                # Always increment whatsapp_usados (used for dashboard counter)
                 supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + messages_sent}).eq("id", negocio_id).execute()
-                if wa_credits >= messages_sent:
-                    supabase.table('negocios').update({"wa_credits": wa_credits - messages_sent}).eq("id", negocio_id).execute()
-                else:
-                    supabase.table('negocios').update({"wa_messages_count": wa_count + messages_sent}).eq("id", negocio_id).execute()
-                logger.info(f"Deducted {messages_sent} credits for delivery assignment notification")
             
         # Estado 'enviado': No se envía notificación adicional.
         # El repartidor ya fue notificado con 'asignacion_repartidor' al pasar a 'listo'.
@@ -3179,7 +3138,7 @@ def notify_delivery_update_background(slug: str, order_id: str, type: str, data:
             cust_phone = clean_wa_phone(order.get('cliente_telefono'))
             if cust_phone:
                 logger.info(f"Enviando notificación de entrega al cliente: {cust_phone}")
-                result = send_whatsapp_response(cust_phone, msg_cust, custom_config=twilio_config)
+                result = send_whatsapp_response(cust_phone, msg_cust)
                 if result:
                     logger.info(f"Mensaje de entrega enviado al cliente {cust_phone}. SID: {result}")
                     messages_sent += 1
@@ -3193,7 +3152,7 @@ def notify_delivery_update_background(slug: str, order_id: str, type: str, data:
             biz_phone = clean_wa_phone(biz.get('whatsapp') or biz.get('telefono'))
             if biz_phone:
                 logger.info(f"Enviando notificación de entrega al negocio: {biz_phone}")
-                result = send_whatsapp_response(biz_phone, msg_admin, custom_config=twilio_config)
+                result = send_whatsapp_response(biz_phone, msg_admin)
                 if result:
                     logger.info(f"Mensaje de entrega enviado al negocio {biz_phone}. SID: {result}")
                     messages_sent += 1
@@ -3202,17 +3161,9 @@ def notify_delivery_update_background(slug: str, order_id: str, type: str, data:
             else:
                 logger.warning(f"No hay teléfono del negocio para enviar notificación de entrega")
             
-            # Deduct credits for messages sent (entregado = up to 2 messages)
+            # Contador de uso (sin cargos por mensaje con Baileys)
             if messages_sent > 0:
-                # Always increment whatsapp_usados (used for dashboard counter)
                 supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + messages_sent}).eq("id", negocio_id).execute()
-                current_wa_count = biz.get('wa_messages_count', 0)
-                current_wa_credits = biz.get('wa_credits', 0)
-                if current_wa_credits >= messages_sent:
-                    supabase.table('negocios').update({"wa_credits": current_wa_credits - messages_sent}).eq("id", negocio_id).execute()
-                else:
-                    supabase.table('negocios').update({"wa_messages_count": current_wa_count + messages_sent}).eq("id", negocio_id).execute()
-                logger.info(f"Deducted {messages_sent} credits for delivery completed notification")
 
     except Exception as e:
         logger.error(f"Error in delivery notification background: {str(e)}")
@@ -3760,492 +3711,448 @@ async def spin_wheel(slug: str, data: Dict[str, Any]):
 
 @api_router.get("/loyalty/{slug}/points/{telefono}", response_model=CustomerPointsPublic)
 async def get_customer_points(slug: str, telefono: str):
-    """Get customer loyalty points and stats"""
+    """Puntos y estadísticas del cliente en el programa de fidelidad."""
     response = supabase.table('negocios').select('id').eq('slug', slug).execute()
     if not response.data:
         raise HTTPException(status_code=404, detail="Negocio no encontrado")
     business_id = response.data[0]['id']
-    
-    # Get general point info
-    response = supabase.table('clientes_puntos').select('*').match({
-        "negocio_id": business_id,
-        "telefono": telefono
-    }).execute()
-    
-    # Get order stats
-    orders_res = supabase.table('pedidos').select('total').match({
-        "negocio_id": business_id,
-        "cliente_telefono": telefono
-    }).execute()
-    
-    total_compras = sum(float(o.get('total', 0) or 0) for o in orders_res.data) if orders_res.data else 0.0
-    cantidad_pedidos = len(orders_res.data) if orders_res.data else 0
-    
+
+    last10 = re.sub(r'\D', '', str(telefono or ""))[-10:]
+    if not last10:
+        raise HTTPException(status_code=400, detail="Teléfono inválido")
+
+    response = (
+        supabase.table('clientes_puntos')
+        .select('*')
+        .eq('negocio_id', business_id)
+        .ilike('cliente_telefono', f'%{last10}%')
+        .limit(1)
+        .execute()
+    )
+
     if not response.data:
         return CustomerPointsPublic(
-            telefono=telefono,
+            telefono=last10,
             nombre=None,
             puntos_actuales=0,
             puntos_disponibles=0,
             puntos_totales=0,
-            total_compras=total_compras,
-            cantidad_pedidos=cantidad_pedidos
         )
-    
-    c = response.data[0]
-    puntos_actuales = c.get('puntos_actuales', 0)
-    puntos_totales = c.get('puntos_totales', 0)
-    
+
+    customer = response.data[0]
+    puntos = int(customer.get('puntos') or 0)
+
+    canje_res = (
+        supabase.table('transacciones_puntos')
+        .select('puntos')
+        .eq('negocio_id', business_id)
+        .eq('cliente_telefono', customer.get('cliente_telefono'))
+        .eq('tipo', 'canjeado')
+        .execute()
+    )
+    puntos_canjeados = sum(abs(int(t.get('puntos') or 0)) for t in (canje_res.data or []))
+
+    orders_res = (
+        supabase.table('pedidos')
+        .select('total')
+        .eq('negocio_id', business_id)
+        .eq('cliente_telefono', customer.get('cliente_telefono'))
+        .execute()
+    )
+    total_compras = sum(float(o.get('total') or 0) for o in (orders_res.data or []))
+    cantidad_pedidos = len(orders_res.data or [])
+
     return CustomerPointsPublic(
-        telefono=c['telefono'],
-        nombre=c.get('nombre'),
-        email=c.get('email'),
-        fecha_nacimiento=c.get('fecha_nacimiento'),
-        puntos_actuales=puntos_actuales,
-        puntos_disponibles=puntos_actuales,
-        puntos_totales=puntos_totales,
-        puntos_canjeados=max(0, puntos_totales - puntos_actuales),
+        telefono=customer.get('cliente_telefono') or last10,
+        nombre=customer.get('cliente_nombre'),
+        puntos_actuales=puntos,
+        puntos_disponibles=puntos,
+        puntos_totales=puntos + puntos_canjeados,
+        puntos_canjeados=puntos_canjeados,
         total_compras=total_compras,
         cantidad_pedidos=cantidad_pedidos,
-        visit_context=c.get('visit_context'),
-        created_at=c.get('created_at')
+        created_at=customer.get('created_at'),
     )
 
 
 @api_router.get("/loyalty/{slug}/customers")
 async def get_loyalty_customers(slug: str, q: Optional[str] = None, business: Business = Depends(get_current_business), limit: int = 50):
-    """Get all customers with loyalty points (for business owner)"""
+    """Lista de clientes del programa de fidelidad."""
     if business.slug != slug:
         raise HTTPException(status_code=403, detail="No autorizado")
-    
-    query = supabase.table('clientes_puntos').select('*').eq("negocio_id", business.id)
-    
+
+    response = (
+        supabase.table('clientes_puntos')
+        .select('*')
+        .eq('negocio_id', business.id)
+        .order('puntos', desc=True)
+        .limit(max(limit, 200))
+        .execute()
+    )
+    customers = response.data or []
+
     if q:
-        # Search by name or phone
-        query = query.or_(f"nombre.ilike.%{q}%,telefono.ilike.%{q}%")
-    
-    response = query.order("puntos_actuales", desc=True).limit(limit).execute()
-    customers = response.data
-    
-    return [CustomerPointsPublic(
-        telefono=c['telefono'],
-        nombre=c.get('nombre'),
-        email=c.get('email'),
-        fecha_nacimiento=c.get('fecha_nacimiento'),
-        puntos_actuales=c.get('puntos_actuales', 0),
-        puntos_disponibles=c.get('puntos_actuales', 0),
-        puntos_totales=c.get('puntos_totales', 0),
-        puntos_canjeados=max(0, (c.get('puntos_totales', 0) or 0) - (c.get('puntos_actuales', 0) or 0)),
-        created_at=c.get('created_at'),
-        total_compras=0.0,
-        cantidad_pedidos=0
-    ) for c in customers]
+        term = q.strip().lower()
+        customers = [
+            c for c in customers
+            if term in str(c.get('cliente_nombre') or '').lower()
+            or term in str(c.get('cliente_telefono') or '').lower()
+        ]
+
+    return [
+        CustomerPointsPublic(
+            telefono=c.get('cliente_telefono') or '',
+            nombre=c.get('cliente_nombre'),
+            puntos_actuales=int(c.get('puntos') or 0),
+            puntos_disponibles=int(c.get('puntos') or 0),
+            puntos_totales=int(c.get('puntos') or 0),
+            created_at=c.get('created_at'),
+        )
+        for c in customers[:limit]
+    ]
 
 
 @api_router.delete("/loyalty/{slug}/customers/{telefono}")
 async def delete_loyalty_customer(slug: str, telefono: str, business: Business = Depends(get_current_business)):
-    """Delete a customer from loyalty program and their transactions"""
-    logger.info(f"--- SOLICITUD DE ELIMINACIÓN RECIBIDA: Slug={slug}, Teléfono={telefono} ---")
+    """Elimina un cliente de fidelidad y sus transacciones."""
     if business.slug != slug:
         raise HTTPException(status_code=403, detail="No autorizado")
 
+    last10 = re.sub(r'\D', '', telefono)[-10:]
+    if not last10:
+        raise HTTPException(status_code=400, detail="Teléfono inválido")
+
     try:
-        # Trim input
-        telefono = telefono.strip()
-        
-        # 1. First, find the customer to get their internal UUID
-        customer_res = supabase.table('clientes_puntos').select('id').match({
-            "negocio_id": business.id,
-            "telefono": telefono
-        }).execute()
-        
+        customer_res = (
+            supabase.table('clientes_puntos')
+            .select('*')
+            .eq('negocio_id', business.id)
+            .ilike('cliente_telefono', f'%{last10}%')
+            .execute()
+        )
         if not customer_res.data:
-            logger.warning(f"Intento de borrar cliente inexistente: {telefono} en negocio {business.id}")
-            raise HTTPException(status_code=404, detail=f"Cliente {telefono} no encontrado en tu base de datos")
-        
-        cliente_id = customer_res.data[0]['id']
-        logger.info(f"Eliminando cliente {telefono} (ID: {cliente_id}) para el negocio {business.name} (ID: {business.id})")
+            raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
-        # 2. Delete all related transactions in transacciones_puntos
-        supabase.table('transacciones_puntos').delete().eq('cliente_id', cliente_id).execute()
-        
-        # 3. Delete the customer record itself from clientes_puntos
-        res = supabase.table('clientes_puntos').delete().eq('id', cliente_id).execute()
+        customer = customer_res.data[0]
+        phone = customer.get('cliente_telefono')
 
-        if not res.data:
-            raise HTTPException(status_code=404, detail="No se pudo confirmar la eliminación final del cliente")
+        supabase.table('transacciones_puntos').delete().eq(
+            'negocio_id', business.id
+        ).eq('cliente_telefono', phone).execute()
+        supabase.table('clientes_puntos').delete().eq('id', customer['id']).execute()
 
         return {"message": "Cliente y su historial eliminados correctamente"}
-        
-    except HTTPException as he:
-        raise he
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error CRÍTICO al eliminar cliente {telefono}: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Fallo en base de datos: {str(e)}")
+        logger.error(f"Error deleting loyalty customer {telefono}: {e}")
+        raise HTTPException(status_code=500, detail="Error al eliminar cliente")
 
 
 @api_router.post("/loyalty/{slug}/customers", response_model=CustomerPointsPublic)
 async def create_loyalty_customer(slug: str, data: CustomerCreate, business: Business = Depends(get_current_business)):
-    """Register a new loyalty customer"""
+    """Registra un cliente en el programa de fidelidad."""
     if business.slug != slug:
         raise HTTPException(status_code=403, detail="No autorizado")
 
-    # Check if customer exists
-    existing = supabase.table('clientes_puntos').select('*').match({
-        "negocio_id": business.id,
-        "telefono": data.telefono
-    }).execute()
-    
+    last10 = re.sub(r'\D', '', data.telefono or "")[-10:]
+    if not last10:
+        raise HTTPException(status_code=400, detail="Teléfono inválido")
+
+    existing = (
+        supabase.table('clientes_puntos')
+        .select('*')
+        .eq('negocio_id', business.id)
+        .ilike('cliente_telefono', f'%{last10}%')
+        .execute()
+    )
     if existing.data:
         raise HTTPException(status_code=400, detail="El cliente ya está registrado con este teléfono")
 
-    # Create new customer
-    new_customer = {
-        "negocio_id": business.id,
-        "telefono": data.telefono,
-        "nombre": data.nombre,
-        "email": data.email,
-        "fecha_nacimiento": data.fecha_nacimiento,
-
-        "puntos_actuales": 0,
-        "puntos_totales": 0
-    }
-    
     try:
-        res = supabase.table('clientes_puntos').insert(new_customer).execute()
-        
+        res = supabase.table('clientes_puntos').insert({
+            'negocio_id': business.id,
+            'cliente_telefono': last10,
+            'cliente_nombre': data.nombre,
+            'puntos': 0,
+        }).execute()
         if not res.data:
-             raise HTTPException(status_code=500, detail="Error al crear cliente")
-             
+            raise HTTPException(status_code=500, detail="Error al crear cliente")
         c = res.data[0]
         return CustomerPointsPublic(
-            telefono=c['telefono'],
-            nombre=c.get('nombre'),
-            email=c.get('email'),
-            fecha_nacimiento=c.get('fecha_nacimiento'),
+            telefono=c.get('cliente_telefono') or last10,
+            nombre=c.get('cliente_nombre'),
+            puntos_actuales=0,
             puntos_disponibles=0,
             puntos_totales=0,
-            puntos_canjeados=0,
-            total_compras=0.0,
-            cantidad_pedidos=0
         )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error creating customer: {e}")
-        # If column does not exist, it will fail here. We might need to handle it or let it fail so we know.
-        raise HTTPException(status_code=500, detail=f"Error interno: {str(e)}")
+        logger.error(f"Error creating loyalty customer: {e}")
+        raise HTTPException(status_code=500, detail="Error al crear cliente")
 
 
 @api_router.post("/loyalty/{slug}/award")
 async def award_points_manual(slug: str, data: AwardPointsRequest, business: Business = Depends(get_current_business)):
-    """Manually award points to a customer"""
-    try:
-        if business.slug != slug:
-            raise HTTPException(status_code=403, detail="No autorizado")
-        
-        # CHECK: Verify loyalty program is active and configured
-        config_res = supabase.table('fidelizacion_config').select('activo, pesos_por_punto').eq('negocio_id', business.id).execute()
-        if not config_res.data:
-            raise HTTPException(status_code=400, detail="El programa de fidelidad no ha sido configurado. Configúralo primero en la sección de Fidelización.")
-        
-        loyalty_config = config_res.data[0]
-        if not loyalty_config.get('activo', False):
-            raise HTTPException(status_code=400, detail="El programa de fidelidad está pausado. Actívalo primero para poder acreditar puntos.")
-        
-        if (loyalty_config.get('pesos_por_punto', 0) or 0) <= 0:
-            raise HTTPException(status_code=400, detail="Debes configurar el valor de pesos por punto antes de acreditar puntos.")
-        
-        # Get customer points record or create it
-        response = supabase.table('clientes_puntos').select('*').match({
-            "negocio_id": business.id,
-            "telefono": data.telefono
+    """Acredita puntos manualmente a un cliente."""
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
+
+    config_res = supabase.table('fidelizacion_config').select('*').eq('negocio_id', business.id).execute()
+    if not config_res.data:
+        raise HTTPException(status_code=400, detail="El programa de fidelidad no ha sido configurado.")
+    config = config_res.data[0]
+    if not config.get('activo', False):
+        raise HTTPException(status_code=400, detail="El programa de fidelidad está pausado.")
+    if float(config.get('pesos_por_punto') or 0) <= 0:
+        raise HTTPException(status_code=400, detail="Debes configurar el valor de pesos por punto.")
+
+    last10 = re.sub(r'\D', '', data.telefono or "")[-10:]
+    if not last10:
+        raise HTTPException(status_code=400, detail="Teléfono inválido")
+
+    existing = (
+        supabase.table('clientes_puntos')
+        .select('*')
+        .eq('negocio_id', business.id)
+        .ilike('cliente_telefono', f'%{last10}%')
+        .execute()
+    )
+
+    if existing.data:
+        customer = existing.data[0]
+        new_points = int(customer.get('puntos') or 0) + int(data.puntos)
+        updated = supabase.table('clientes_puntos').update({
+            'puntos': new_points,
+        }).eq('id', customer['id']).execute()
+        customer = updated.data[0] if updated.data else customer
+        phone = customer.get('cliente_telefono') or last10
+    else:
+        inserted = supabase.table('clientes_puntos').insert({
+            'negocio_id': business.id,
+            'cliente_telefono': last10,
+            'cliente_nombre': 'Cliente',
+            'puntos': int(data.puntos),
         }).execute()
-        
-        updated_customer = None
+        if not inserted.data:
+            raise HTTPException(status_code=500, detail="Error al crear cliente")
+        customer = inserted.data[0]
+        phone = last10
 
-        if response.data:
-            customer = response.data[0]
-            # Update existing
-            total_points = customer.get('puntos_totales', 0) + data.puntos
-            current_points = customer.get('puntos_actuales', 0) + data.puntos
-            
-            response = supabase.table('clientes_puntos').update({
-                "puntos_totales": total_points,
-                "puntos_actuales": current_points
-            }).eq("id", customer['id']).execute()
-            
-            if response.data:
-                updated_customer = response.data[0]
-            else:
-                 raise HTTPException(status_code=500, detail="Error updating customer points")
-        else:
-            # Create new customer entry
-            new_customer = {
-                "negocio_id": business.id,
-                "telefono": data.telefono,
-                "nombre": "Cliente Nuevo", # Should ideally get name from somewhere if possible, or update later
-                "puntos_totales": data.puntos,
-                "puntos_actuales": data.puntos
-            }
-            response = supabase.table('clientes_puntos').insert(new_customer).execute()
-            if response.data:
-                updated_customer = response.data[0]
-            else:
-                raise HTTPException(status_code=500, detail="Error creating customer points record")
-        
-        if not updated_customer:
-             raise HTTPException(status_code=500, detail="Failed to get updated customer record")
+    supabase.table('transacciones_puntos').insert({
+        'negocio_id': business.id,
+        'cliente_telefono': phone,
+        'tipo': 'ganado',
+        'puntos': int(data.puntos),
+        'descripcion': data.descripcion or f"Acreditación manual de {data.puntos} puntos",
+    }).execute()
 
-        # Create transaction record
-        transaction = {
-            "cliente_puntos_id": updated_customer['id'],
-            "tipo": "ganado",
-            "puntos": data.puntos,
-            "descripcion": data.descripcion or f"Acreditación manual de {data.puntos} puntos",
-            "monto": data.monto
-        }
-        supabase.table('transacciones_puntos').insert(transaction).execute()
-        
-        return {
-            "exito": True,
-            "puntos_ganados": data.puntos,
-            "puntos_actuales": updated_customer['puntos_actuales']
-        }
-    except Exception as e:
-        logger.error(f"Error awarding points: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error interno: {str(e)}")
+    return {
+        "exito": True,
+        "puntos_ganados": int(data.puntos),
+        "puntos_actuales": int(customer.get('puntos') or 0),
+    }
 
 
 @api_router.post("/loyalty/{slug}/redeem", response_model=RedeemPointsResponse)
 async def redeem_points(slug: str, data: RedeemPointsRequest):
-    """Redeem loyalty points for a discount"""
-    # Get business
+    """Canjea puntos por descuento."""
     biz_res = supabase.table('negocios').select('id').eq('slug', slug).execute()
     if not biz_res.data:
         raise HTTPException(status_code=404, detail="Negocio no encontrado")
     business_id = biz_res.data[0]['id']
-    
-    # Get loyalty config - MUST be active
+
     config_res = supabase.table('fidelizacion_config').select('*').eq('negocio_id', business_id).execute()
     if not config_res.data or not config_res.data[0].get('activo', False):
         raise HTTPException(status_code=400, detail="El programa de fidelidad no está activo")
     config = config_res.data[0]
-    
-    if (config.get('pesos_por_punto', 0) or 0) <= 0:
+
+    if float(config.get('pesos_por_punto') or 0) <= 0:
         raise HTTPException(status_code=400, detail="El programa de fidelidad no está configurado correctamente")
-    
-    # Get customer points
-    cust_res = supabase.table('clientes_puntos').select('*').match({
-        "negocio_id": business_id,
-        "telefono": data.telefono
-    }).execute()
-    
+
+    last10 = re.sub(r'\D', '', data.telefono or "")[-10:]
+    cust_res = (
+        supabase.table('clientes_puntos')
+        .select('*')
+        .eq('negocio_id', business_id)
+        .ilike('cliente_telefono', f'%{last10}%')
+        .execute()
+    )
     if not cust_res.data:
         raise HTTPException(status_code=404, detail="Cliente no encontrado en el programa de fidelidad")
-    
+
     customer = cust_res.data[0]
-    puntos_actuales = customer.get('puntos_actuales', 0)
-    
+    puntos_actuales = int(customer.get('puntos') or 0)
+
     if puntos_actuales < data.puntos_a_canjear:
         return RedeemPointsResponse(
             exito=False,
             mensaje=f"No tienes suficientes puntos. Disponibles: {puntos_actuales}",
             descuento_aplicado=0,
-            puntos_restantes=puntos_actuales
+            puntos_restantes=puntos_actuales,
         )
-    
-    minimo_canje = config.get('puntos_minimo_canje', 100)
+
+    minimo_canje = int(config.get('puntos_minimo_canje') or 100)
     if data.puntos_a_canjear < minimo_canje:
         return RedeemPointsResponse(
             exito=False,
             mensaje=f"Mínimo {minimo_canje} puntos para canjear",
             descuento_aplicado=0,
-            puntos_restantes=puntos_actuales
+            puntos_restantes=puntos_actuales,
         )
-    
-    # Calculate discount
-    valor_punto = config.get('valor_punto_descuento', 100)
+
+    valor_punto = float(config.get('valor_punto_descuento') or 100)
     descuento = data.puntos_a_canjear * valor_punto
-    
-    # Update customer points
     new_actuales = puntos_actuales - data.puntos_a_canjear
-    
+
     supabase.table('clientes_puntos').update({
-        "puntos_actuales": new_actuales,
-        "updated_at": datetime.now(timezone.utc).isoformat()
+        'puntos': new_actuales,
     }).eq('id', customer['id']).execute()
-    
-    # Create transaction record
-    try:
-        transaction = {
-            "cliente_puntos_id": customer['id'],
-            "tipo": "canjeado",
-            "puntos": -data.puntos_a_canjear,
-            "descripcion": f"Canje de {data.puntos_a_canjear} puntos por descuento de ${descuento:,.0f}"
-        }
-        supabase.table('transacciones_puntos').insert(transaction).execute()
-    except Exception as te:
-        logger.error(f"Error creating redeem transaction: {te}")
-    
+
+    supabase.table('transacciones_puntos').insert({
+        'negocio_id': business_id,
+        'cliente_telefono': customer.get('cliente_telefono'),
+        'tipo': 'canjeado',
+        'puntos': -data.puntos_a_canjear,
+        'descripcion': f"Canje de {data.puntos_a_canjear} puntos por descuento de ${descuento:,.0f}",
+    }).execute()
+
     return RedeemPointsResponse(
         exito=True,
         mensaje=f"¡Canjeaste {data.puntos_a_canjear} puntos! Descuento: ${descuento:,.0f} COP",
         descuento_aplicado=descuento,
-        puntos_restantes=new_actuales
+        puntos_restantes=new_actuales,
     )
 
 
 @api_router.get("/loyalty/{slug}/transactions/{telefono}")
 async def get_points_transactions(slug: str, telefono: str, limit: int = 20, business: Business = Depends(get_current_business)):
-    """Get customer points transaction history"""
+    """Historial de transacciones de puntos de un cliente."""
     if business.slug != slug:
         raise HTTPException(status_code=403, detail="No autorizado")
-    response = supabase.table('negocios').select('id').eq('slug', slug).execute()
-    if not response.data:
-        raise HTTPException(status_code=404, detail="Negocio no encontrado")
-    business_id = response.data[0]['id']
-    
-    # First get the customer record
-    response = supabase.table('clientes_puntos').select('id').match({
-        "negocio_id": business_id,
-        "telefono": telefono
-    }).execute()
-    
-    if not response.data:
-        return []
-    
-    customer_id = response.data[0]['id']
-    
-    response = supabase.table('transacciones_puntos').select('*').eq('cliente_puntos_id', customer_id).order('created_at', desc=True).limit(limit).execute()
-    return response.data
+
+    last10 = re.sub(r'\D', '', telefono or "")[-10:]
+    response = (
+        supabase.table('transacciones_puntos')
+        .select('*')
+        .eq('negocio_id', business.id)
+        .ilike('cliente_telefono', f'%{last10}%')
+        .order('created_at', desc=True)
+        .limit(limit)
+        .execute()
+    )
+    return response.data or []
 
 
 @api_router.get("/loyalty/{slug}/recent-transactions")
 async def get_recent_transactions(slug: str, limit: int = 10, start_date: str = None, end_date: str = None, business: Business = Depends(get_current_business)):
-    """Get recent points transactions for the business, optionally filtered by date"""
+    """Transacciones recientes de fidelidad del negocio."""
     if business.slug != slug:
         raise HTTPException(status_code=403, detail="No autorizado")
-    response = supabase.table('negocios').select('id').eq('slug', slug).execute()
-    if not response.data:
-        raise HTTPException(status_code=404, detail="Negocio no encontrado")
-    business_id = response.data[0]['id']
-    
-    # Query transactions joining with customers to filter by business_id
-    query = supabase.table('transacciones_puntos').select(
-        '*, clientes_puntos!inner(nombre, telefono, negocio_id)'
-    ).eq('clientes_puntos.negocio_id', business_id).order('created_at', desc=True)
 
+    query = (
+        supabase.table('transacciones_puntos')
+        .select('*')
+        .eq('negocio_id', business.id)
+        .order('created_at', desc=True)
+    )
     if start_date:
         query = query.gte('created_at', start_date)
-    
     if end_date:
-        # Assuming end_date logic to include the full day if only date is passed
         query = query.lte('created_at', end_date)
-        
     if not start_date and not end_date:
         query = query.limit(limit)
 
     response = query.execute()
-    
-    if not response.data:
-        return []
-        
     transactions = []
-    for t in response.data:
-        customer = t.get('clientes_puntos', {})
+    for t in (response.data or []):
         transactions.append({
             "id": t['id'],
-            "nombre": customer.get('nombre') or customer.get('telefono'),
-            "puntos": t['puntos'],
-            "monto": t.get('monto', 0),
-            "fecha": t['created_at'], 
-            "estado": "Completado" 
+            "nombre": t.get('cliente_telefono') or 'Cliente',
+            "puntos": t.get('puntos', 0),
+            "monto": 0,
+            "fecha": t.get('created_at'),
+            "estado": "Completado",
+            "descripcion": t.get('descripcion'),
         })
-        
     return transactions
 
 
-# Helper function to award points after order completion
 async def award_loyalty_points(negocio_id: str, telefono: str, nombre: str, total: float, pedido_id: str):
-    """Award loyalty points to customer after successful order"""
+    """Acredita puntos cuando un pedido se marca como entregado."""
     if not telefono:
         return None
-    
-    # Get loyalty config
-    response = supabase.table('fidelizacion_config').select('*').eq("negocio_id", negocio_id).execute()
-    if not response.data:
-        logger.info(f"[LOYALTY] No loyalty config found for business {negocio_id}. Skipping points.")
+
+    config_res = supabase.table('fidelizacion_config').select('*').eq("negocio_id", negocio_id).execute()
+    if not config_res.data or not config_res.data[0].get('activo', False):
         return None
-    
-    config = response.data[0]
-    is_active = config.get('activo', False)
-    
-    if not is_active:
-        logger.info(f"[LOYALTY] Program INACTIVE for business {negocio_id}. Skipping points for order {pedido_id}.")
-        return None
-    
-    # Calculate points
-    pesos_por_punto = float(config.get('pesos_por_punto', 0))
+
+    config = config_res.data[0]
+    pesos_por_punto = float(config.get('pesos_por_punto') or 0)
     if pesos_por_punto <= 0:
-        logger.warning(f"[LOYALTY] Business {negocio_id} has program active but pesos_por_punto={pesos_por_punto}. Skipping points.")
         return None
-        
-    puntos_ganados = int(total / pesos_por_punto)
-    
+
+    puntos_ganados = int(float(total or 0) / pesos_por_punto)
     if puntos_ganados < 1:
         return None
-    
-    # Get or create customer record
-    response = supabase.table('clientes_puntos').select('*').match({
-        "negocio_id": negocio_id,
-        "telefono": telefono
-    }).execute()
-    
-    if response.data:
-        customer = response.data[0]
-        # Update existing
-        response = supabase.table('clientes_puntos').update({
-            "nombre": nombre or customer.get('nombre'),
-            "puntos_totales": (customer.get('puntos_totales') or 0) + puntos_ganados,
-            "puntos_actuales": (customer.get('puntos_actuales') or 0) + puntos_ganados,
-            "updated_at": datetime.now(timezone.utc).isoformat()
-        }).match({"negocio_id": negocio_id, "telefono": telefono}).execute()
-        
-        if not response.data:
-            return None
-        updated_customer = response.data[0]
+
+    # Idempotencia: no acreditar dos veces el mismo pedido.
+    existing_tx = (
+        supabase.table('transacciones_puntos')
+        .select('id')
+        .eq('negocio_id', negocio_id)
+        .eq('tipo', 'ganado')
+        .ilike('descripcion', f'%{pedido_id}%')
+        .limit(1)
+        .execute()
+    )
+    if existing_tx.data:
+        return None
+
+    last10 = re.sub(r'\D', '', str(telefono))[-10:]
+    customer_res = (
+        supabase.table('clientes_puntos')
+        .select('*')
+        .eq('negocio_id', negocio_id)
+        .ilike('cliente_telefono', f'%{last10}%')
+        .execute()
+    )
+
+    if customer_res.data:
+        customer = customer_res.data[0]
+        new_points = int(customer.get('puntos') or 0) + puntos_ganados
+        updated = supabase.table('clientes_puntos').update({
+            'puntos': new_points,
+            'cliente_nombre': nombre or customer.get('cliente_nombre'),
+        }).eq('id', customer['id']).execute()
+        customer = updated.data[0] if updated.data else customer
+        phone = customer.get('cliente_telefono') or last10
     else:
-        # Create new customer
-        new_customer = {
-            "negocio_id": negocio_id,
-            "telefono": telefono,
-            "nombre": nombre,
-            "puntos_totales": puntos_ganados,
-            "puntos_actuales": puntos_ganados
-        }
-        response = supabase.table('clientes_puntos').insert(new_customer).execute()
-        if not response.data:
+        inserted = supabase.table('clientes_puntos').insert({
+            'negocio_id': negocio_id,
+            'cliente_telefono': last10,
+            'cliente_nombre': nombre or 'Cliente',
+            'puntos': puntos_ganados,
+        }).execute()
+        if not inserted.data:
             return None
-        updated_customer = response.data[0]
-    
-    # Create transaction record
-    try:
-        transaction = {
-            "cliente_puntos_id": updated_customer['id'],
-            "tipo": "ganado",
-            "puntos": puntos_ganados,
-            "pedido_id": pedido_id,
-            "descripcion": f"Ganaste {puntos_ganados} puntos por compra de ${total:,.0f}"
-        }
-        supabase.table('transacciones_puntos').insert(transaction).execute()
-    except Exception as te:
-        logger.error(f"Error creating points transaction: {te}")
-        # Not critical enough to fail the whole order update
-    
-    current_puntos = updated_customer.get('puntos_actuales', 0)
+        customer = inserted.data[0]
+        phone = last10
+
+    supabase.table('transacciones_puntos').insert({
+        'negocio_id': negocio_id,
+        'cliente_telefono': phone,
+        'tipo': 'ganado',
+        'puntos': puntos_ganados,
+        'descripcion': f"Pedido {pedido_id} - ganaste {puntos_ganados} puntos por compra de ${float(total or 0):,.0f}",
+    }).execute()
+
+    current_puntos = int(customer.get('puntos') or 0)
     return {
         "puntos_ganados": puntos_ganados,
         "puntos_totales": current_puntos,
-        "mensaje": f"¡Ganaste {puntos_ganados} puntos! Total: {current_puntos}"
+        "mensaje": f"¡Ganaste {puntos_ganados} puntos! Total: {current_puntos}",
     }
 
 
@@ -4337,7 +4244,7 @@ async def process_campaign_execution(business: Business, customers: List[Dict], 
         msg = msg.replace("[Saldo]", str(customer.get('puntos_actuales', 0)))
         msg = msg.replace("[Negocio]", business.nombre)
         
-        # In a real scenario, call Twilio or WhatsApp API here
+        # El envío real se realiza por el puente de WhatsApp.
         # For now, we simulate and log
         await asyncio.sleep(0.5) # Simulate slight delay between messages
         logger.info(f"Simulación WhatsApp - Para: {customer.get('telefono')} - Mensaje: {msg[:50]}...")
@@ -4482,83 +4389,7 @@ async def verify_whatsapp_webhook(hub_mode: str = Query(None, alias="hub.mode"),
     raise HTTPException(status_code=403, detail="Verificación fallida")
 
 
-@api_router.post("/whatsapp/webhook")
-async def handle_whatsapp_webhook(request: Request):
-    """Handle incoming WhatsApp messages via Twilio"""
-    try:
-        # Twilio sends form-encoded data
-        form_data = await request.form()
-        data_dict = dict(form_data)
-        sender_phone = data_dict.get('From', '').replace('whatsapp:', '')
-        message_body = data_dict.get('Body', '')
-        lat = data_dict.get('Latitude')
-        lng = data_dict.get('Longitude')
-
-        logger.info(f"WhatsApp webhook recibido de {sender_phone}")
-        logger.debug(f"Mensaje de {sender_phone} (GPS: {lat}, {lng})")
-        
-        if not sender_phone:
-            return {"status": "ignored", "reason": "missing_phone"}
-
-        # If it's a location message, normalize the body
-        if lat and lng:
-            gps_info = f"[UBICACIÓN GPS: {lat}, {lng}]"
-            message_body = f"{message_body} {gps_info}".strip()
-
-        # 1. Resolver el único negocio de la aplicación (arquitectura single-business)
-        business_data = get_main_business()
-        if not business_data:
-            logger.error("Webhook WhatsApp: no hay negocio configurado en la tabla 'negocios'.")
-            return {"status": "error", "reason": "no_business_configured"}
-
-        negocio_id = business_data['id']
-        wa_count = business_data.get('wa_messages_count', 0)
-
-        # Verify Twilio signature before doing any paid work (OpenAI + messages).
-        twilio_auth_token = (
-            business_data.get('twilio_token')
-            or os.environ.get("TWILIO_AUTH_TOKEN")
-            or ""
-        ).strip()
-        if twilio_auth_token:
-            if not validate_twilio_signature(request, data_dict, twilio_auth_token):
-                logger.warning("Webhook WhatsApp rechazado: firma de Twilio inválida")
-                raise HTTPException(status_code=403, detail="Firma de Twilio inválida")
-        else:
-            logger.warning(
-                "TWILIO_AUTH_TOKEN no configurado: el webhook de WhatsApp no puede "
-                "validar la firma del remitente."
-            )
-
-        # 2. Procesar con el agente de WhatsApp (OpenAI)
-        response_text = await process_whatsapp_message(message_body, sender_phone, negocio_id)
-
-        # 3. Enviar respuesta y actualizar contador
-        if response_text:
-            twilio_config = None
-            if business_data.get('twilio_sid'):
-                twilio_config = {
-                    "sid": business_data.get('twilio_sid'),
-                    "token": business_data.get('twilio_token'),
-                    "number": business_data.get('twilio_number')
-                }
-
-            send_whatsapp_response(sender_phone, response_text, twilio_config)
-
-            whatsapp_usados = business_data.get('whatsapp_usados', 0)
-            supabase.table('negocios').update({
-                "wa_messages_count": wa_count + 1,
-                "whatsapp_usados": whatsapp_usados + 1
-            }).eq('id', negocio_id).execute()
-
-        return {"status": "processed", "response": response_text}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error handling webhook: {e}")
-        logger.error(traceback.format_exc())
-        return {"status": "error", "detail": "Error interno del webhook"}
+# Integración activa: puente Baileys.
 
 
 class WhatsAppBridgeMessage(BaseModel):
@@ -4571,7 +4402,7 @@ class WhatsAppBridgeMessage(BaseModel):
 @api_router.post("/whatsapp/bridge")
 async def whatsapp_local_bridge(payload: WhatsAppBridgeMessage, request: Request):
     """
-    Endpoint para el puente local de WhatsApp (Baileys / QR, sin Meta API ni Twilio).
+    Endpoint para el puente local de WhatsApp (Baileys / QR, sin Meta API).
     Procesa el mensaje real con el agente de WhatsApp (OpenAI) y devuelve la respuesta
     para enviarla de vuelta al chat real del usuario.
     """

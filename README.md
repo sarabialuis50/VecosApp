@@ -10,7 +10,7 @@ Aplicación PWA de un solo local para gestionar el menú, los pedidos, la cocina
 | Base de datos | Supabase (PostgreSQL) |
 | Frontend | React + Vite + Tailwind CSS |
 | Tiempo real | WebSockets |
-| WhatsApp | Twilio y/o puente Baileys (QR) |
+| WhatsApp | Puente Baileys (QR) |
 | IA | OpenAI / DeepSeek |
 | Pagos | MercadoPago |
 
@@ -61,13 +61,13 @@ whatsapp-bridge/         Puente local de WhatsApp por QR
 | `FRONTEND_URL` | backend | Dominio público del frontend. En producción: `https://vecosapp-1.onrender.com`. |
 | `CORS_ORIGINS` | backend | Orígenes permitidos, separados por coma. |
 | `SUPPORT_EMAIL` | backend | Correo de respaldo para MercadoPago (opcional). |
-| `TWILIO_AUTH_TOKEN` | backend | Valida la firma del webhook de Twilio. |
+| `WHATSAPP_BRIDGE_URL` | backend | URL del puente Baileys para enviar mensajes. |
 | `WHATSAPP_BRIDGE_TOKEN` | backend + bridge | Autentica el puente de WhatsApp. |
 | `MP_WEBHOOK_SECRET` | backend | Valida la firma del webhook de MercadoPago. |
 
 ## Login de cliente sin WhatsApp (modo prueba)
 
-Para probar la app sin conectar Meta/Twilio, define en el backend:
+Para probar la app sin conectar WhatsApp/Meta, define en el backend:
 
 ```env
 TEST_CLIENT_PHONES=3001234567,3109876543
@@ -75,13 +75,13 @@ TEST_CLIENT_PIN=1234
 ```
 
 Esos números podrán entrar en `/mi-cuenta` con **celular + PIN**, incluso en producción.
-Es un acceso temporal de prueba: elimínalo cuando configures WhatsApp/Twilio.
+Es un acceso temporal de prueba: elimínalo cuando configures WhatsApp/Meta.
 
 ## Seguridad
 
 - No subas archivos `.env` ni claves al repositorio.
 - Si una clave se filtró, **rótala** en el proveedor y purga el historial de git.
-- Los webhooks de Twilio y MercadoPago validan firma cuando el secreto está configurado.
+- El webhook de MercadoPago valida firma cuando el secreto está configurado y el puente exige `X-Bridge-Token`.
 - Los endpoints de autenticación y OTP tienen rate limiting.
 
 ## Licencia

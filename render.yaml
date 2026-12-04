@@ -36,10 +36,8 @@ services:
         value: https://vecosapp-1.onrender.com
       - key: CORS_ORIGINS
         value: https://vecosapp-1.onrender.com
-      - key: TWILIO_ACCOUNT_SID
-        sync: false
-      - key: TWILIO_AUTH_TOKEN
-        sync: false
+      - key: WHATSAPP_BRIDGE_URL
+        value: https://vecos-whatsapp-bridge.onrender.com
       - key: WHATSAPP_BRIDGE_TOKEN
         sync: false
       - key: TEST_CLIENT_PHONES
@@ -86,6 +84,6 @@ services:
       - key: NODE_VERSION
         value: 20
       - key: BACKEND_BRIDGE_URL
-        sync: false
+        value: https://vecosapp.onrender.com/api/whatsapp/bridge
       - key: WHATSAPP_BRIDGE_TOKEN
         sync: false
