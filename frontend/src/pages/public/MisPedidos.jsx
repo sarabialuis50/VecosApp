@@ -11,7 +11,7 @@ import { useGoogleMaps } from '@/hooks/useGoogleMaps';
 import GOOGLE_MAPS_API_KEY from '@/config/googleMaps';
 
 // Backend API URL
-const API = (import.meta.env && (import.meta.env.VITE_BACKEND_URL || import.meta.env.REACT_APP_BACKEND_URL)) || '/api';
+const API = (import.meta.env && (import.meta.env.VITE_BACKEND_URL || import.meta.env.REACT_APP_BACKEND_URL)) || (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com' ? 'https://vecosapp.onrender.com/api' : '/api');
 
 
 export default function MisPedidos() {

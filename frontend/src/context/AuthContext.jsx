@@ -6,7 +6,9 @@ const RAW_API =
     (import.meta.env.VITE_API_URL ||
       import.meta.env.VITE_BACKEND_URL ||
       import.meta.env.REACT_APP_BACKEND_URL)) ||
-  '/api';
+  (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com'
+    ? 'https://vecosapp.onrender.com/api'
+    : '/api');
 const API = RAW_API.endsWith('/api') ? RAW_API : `${RAW_API.replace(/\/+$/, '')}/api`;
 
 const TOKEN_KEY = 'vecos_token';

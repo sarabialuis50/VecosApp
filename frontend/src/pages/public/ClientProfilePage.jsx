@@ -224,7 +224,7 @@ export default function ClientProfilePage() {
     async function fetchBusiness() {
         const localLogo = localStorage.getItem('vecos_logo') || '/images/vecos-logo.jpg';
         try {
-            const res = await axios.get(`/api/business/${slug}`);
+            const res = await axios.get(`${API_BASE}/business/${slug}`);
             if (res.data && typeof res.data === 'object' && res.data.nombre) {
                 setBusiness(res.data);
             } else {
@@ -302,7 +302,7 @@ export default function ClientProfilePage() {
         }
         setSubmitting(true);
         try {
-            const res = await axios.post('/api/auth/client/request-otp', { telefono: phone, negocio_slug: slug });
+            const res = await axios.post(`${API_BASE}/auth/client/request-otp`, { telefono: phone, negocio_slug: slug });
             const debugCode = res.data?.otp_debug || '';
             setDevOtp(debugCode);
             setAuthStep('otp');
@@ -333,7 +333,7 @@ export default function ClientProfilePage() {
         }
         setSubmitting(true);
         try {
-            const res = await axios.post('/api/auth/client/login-pin', { telefono: phone, pin });
+            const res = await axios.post(`${API_BASE}/auth/client/login-pin`, { telefono: phone, pin });
             const data = res.data;
             if (!data || typeof data !== 'object' || !data.access_token) {
                 const staticErr = new Error('Static host response without API');
@@ -363,7 +363,7 @@ export default function ClientProfilePage() {
         e.preventDefault();
         setSubmitting(true);
         try {
-            const res = await axios.post('/api/auth/client/verify-otp', { telefono: phone, otp });
+            const res = await axios.post(`${API_BASE}/auth/client/verify-otp`, { telefono: phone, otp });
             const { access_token, cliente } = res.data;
             
             try {
@@ -389,7 +389,7 @@ export default function ClientProfilePage() {
         if (!phone) return toast.error("Ingresa tu número");
         setSubmitting(true);
         try {
-            const res = await axios.get(`/api/auth/client/recovery-info/${phone}`);
+            const res = await axios.get(`${API_BASE}/auth/client/recovery-info/${phone}`);
             setRecoveryInfo(res.data);
             setAuthStep('recovery');
         } catch (error) {
@@ -406,7 +406,7 @@ export default function ClientProfilePage() {
 
         setSubmitting(true);
         try {
-            await axios.post('/api/auth/client/reset-pin', {
+            await axios.post(`${API_BASE}/auth/client/reset-pin`, {
                 telefono: phone,
                 answer: recoveryAnswer,
                 new_pin: newPin
@@ -885,7 +885,7 @@ export default function ClientProfilePage() {
 
                                 setSubmitting(true);
                                 try {
-                                    const res = await axios.post('/api/client/update-pin', {
+                                    const res = await axios.post(`${API_BASE}/client/update-pin`, {
                                         pin: pinVal,
                                         recovery_method: recoveryMethod,
                                         pin_hint: pinHint,
