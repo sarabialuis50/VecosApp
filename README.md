@@ -65,6 +65,27 @@ whatsapp-bridge/         Puente local de WhatsApp por QR
 | `WHATSAPP_BRIDGE_TOKEN` | backend + bridge | Autentica el puente de WhatsApp. |
 | `MP_WEBHOOK_SECRET` | backend | Valida la firma del webhook de MercadoPago. |
 
+## Puente de WhatsApp (Baileys)
+
+El envío de OTP, resúmenes de pedido y notificaciones de reparto se hace por el
+puente de Baileys.
+
+1. Define en el backend:
+   ```env
+   WHATSAPP_BRIDGE_URL=https://tu-puente.onrender.com
+   WHATSAPP_BRIDGE_TOKEN=un_token_largo
+   ```
+2. En el servicio del puente define:
+   ```env
+   BACKEND_BRIDGE_URL=https://vecosapp.onrender.com/api/whatsapp/bridge
+   WHATSAPP_BRIDGE_TOKEN=el_mismo_token
+   ```
+3. Abre `https://tu-puente.onrender.com/?token=el_mismo_token` y escanea el QR
+   desde WhatsApp → Dispositivos vinculados.
+
+En local: `cd whatsapp-bridge && npm install && npm start` y abre
+`http://localhost:3005/?token=...`.
+
 ## Login de cliente sin WhatsApp (modo prueba)
 
 Para probar la app sin conectar WhatsApp/Meta, define en el backend:

@@ -29,6 +29,18 @@ const state = {
   messagesSent: 0,
 };
 
+function isAuthorized(req) {
+  if (!BRIDGE_TOKEN) return true;
+  const header = String(req.headers['x-bridge-token'] || '').trim();
+  if (header === BRIDGE_TOKEN) return true;
+  try {
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    return url.searchParams.get('token') === BRIDGE_TOKEN;
+  } catch {
+    return false;
+  }
+}
+
 function readJsonBody(req) {
   return new Promise((resolve) => {
     let data = '';
@@ -284,7 +296,13 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.url === '/status') {
+  if (!isAuthorized(req)) {
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'unauthorized' }));
+    return;
+  }
+
+  if (req.url.startsWith('/status')) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       status: state.status,
