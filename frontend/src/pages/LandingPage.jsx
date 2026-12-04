@@ -339,11 +339,22 @@ export default function LandingPage() {
   ]);
   const [selectedDrink, setSelectedDrink] = useState(DAILY_BUILDER.bebidas[0]);
 
-  // Cart & Checkout Drawer State (persisted in localStorage)
+  // Cart & Checkout Drawer State (persisted separately from the menu cart)
+  const LANDING_CART_KEY = 'vecos_landing_cart';
   const [cart, setCart] = useState(() => {
     try {
-      const saved = localStorage.getItem('vecos_cart');
-      return saved ? JSON.parse(saved) : [];
+      const saved = localStorage.getItem(LANDING_CART_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? parsed : [];
+      }
+      // Compatibilidad: sólo aceptar arrays antiguos de vecos_cart.
+      const legacy = localStorage.getItem('vecos_cart');
+      if (legacy) {
+        const parsed = JSON.parse(legacy);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      return [];
     } catch {
       return [];
     }
@@ -368,7 +379,7 @@ export default function LandingPage() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('vecos_cart', JSON.stringify(cart));
+      localStorage.setItem(LANDING_CART_KEY, JSON.stringify(cart));
     } catch {
       // ignore storage errors
     }

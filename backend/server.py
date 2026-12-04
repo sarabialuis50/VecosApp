@@ -1082,7 +1082,7 @@ async def update_business(slug: str, data: Dict[str, Any], business: Business = 
                 update_data[num_field] = 0.0
             else:
                 try:
-                    update_data[num_field] = float(val)
+                    update_data[num_field] = float(str(val).replace(',', '.'))
                 except (ValueError, TypeError):
                     update_data[num_field] = 0.0
 
@@ -1093,19 +1093,19 @@ async def update_business(slug: str, data: Dict[str, Any], business: Business = 
                 update_data[opt_num] = None
             else:
                 try:
-                    update_data[opt_num] = float(val)
+                    update_data[opt_num] = float(str(val).replace(',', '.'))
                 except (ValueError, TypeError):
                     update_data[opt_num] = None
 
     update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
     
     try:
-        response = supabase.table('negocios').update(update_data).eq('id', target_business['id']).execute()
+        response = supabase.table('negocios').update(update_data).eq('id', business.id).execute()
     except Exception as upd_err:
         logger.warning(f"Initial negocios update failed ({upd_err}), retrying without updated_at")
         update_data.pop('updated_at', None)
         try:
-            response = supabase.table('negocios').update(update_data).eq('id', target_business['id']).execute()
+            response = supabase.table('negocios').update(update_data).eq('id', business.id).execute()
         except Exception as upd_err2:
             logger.error(f"Error updating business {slug}: {upd_err2}")
             raise HTTPException(status_code=500, detail=f"Error al actualizar negocio: {str(upd_err2)}")
