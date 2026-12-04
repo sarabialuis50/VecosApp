@@ -821,6 +821,7 @@ export default function MenuPage() {
         return 1000;
     };
     const [icoporPrice, setIcoporPrice] = useState(loadIcoporPrice);
+    const [businessConfig, setBusinessConfig] = useState(null);
 
     const cartTotal = cart.reduce((acc, item) => acc + (item.precio * item.quantity), 0);
     const cartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
@@ -908,7 +909,6 @@ export default function MenuPage() {
 
     const [menuProducts, setMenuProducts] = useState(loadClientMenuProducts);
     const [menuIngredients, setMenuIngredients] = useState(loadMenuIngredientsLocal);
-    const [businessConfig, setBusinessConfig] = useState(null);
     const [selectedIngredients, setSelectedIngredients] = useState({});
 
     useEffect(() => {
