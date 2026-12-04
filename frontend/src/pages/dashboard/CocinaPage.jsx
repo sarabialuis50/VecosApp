@@ -237,7 +237,7 @@ function KitchenSelectionScreen({ slug, navigate }) {
     <div className="min-h-screen bg-gray-900 flex flex-col items-center justify-center p-6">
       <div className="mb-8 flex flex-col items-center gap-3">
         <div className="w-16 h-16 rounded-2xl bg-gray-800 border border-gray-700 flex items-center justify-center overflow-hidden">
-          <img src="/logos/logo-icon-transparent.png" alt="Menu.IA" className="w-full h-full object-contain" />
+          <img src="/logos/logo-icon-transparent.png" alt="Veco's" className="w-full h-full object-contain" />
         </div>
         <div className="text-center">
           <h1 className="text-white font-heading font-bold text-2xl">Cocina</h1>
@@ -315,10 +315,9 @@ function EmptyState({ kitchenType, typeFilter }) {
   );
 }
 
-function OrderCard({ order, onUpdateStatus, sedeColorMap = {}, isSuperAdmin }) {
+function OrderCard({ order, onUpdateStatus }) {
   const formatCurrency = (v) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Number(v));
   const getTimeSince = (d) => { const diff = Math.floor((new Date() - new Date(d)) / 60000); return diff < 1 ? 'Ahora' : diff < 60 ? diff + ' min' : Math.floor(diff / 60) + 'h'; };
-  const sedeInfo = order.sede_slug ? sedeColorMap[order.sede_slug] : null;
 
   let config;
   if (order.estado === 'pendiente' || order.estado === 'nuevo' || order.estado === 'aceptado') {
@@ -338,11 +337,6 @@ function OrderCard({ order, onUpdateStatus, sedeColorMap = {}, isSuperAdmin }) {
     <div className={`rounded-xl border-2 overflow-hidden flex flex-col h-full ${config.color}`} data-testid={`order-ticket-${order.id}`}>
       <div className={`${config.headerColor} text-white px-4 py-2 flex items-center justify-center relative`}>
         <span className="font-bold text-center text-lg uppercase tracking-wider">{config.label}</span>
-        {isSuperAdmin && sedeInfo && (
-          <span className={`absolute left-4 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest ${sedeInfo.bg} ${sedeInfo.text}`}>
-            {sedeInfo.label} {sedeInfo.nombre}
-          </span>
-        )}
         <button
           onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Deseas rechazar/cancelar este pedido?')) { onUpdateStatus(order.id, 'cancelado'); } }}
           className="absolute right-4 w-6 h-6 flex items-center justify-center rounded-full border-2 border-white hover:bg-white/20 transition-colors"

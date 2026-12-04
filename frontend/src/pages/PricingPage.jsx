@@ -18,7 +18,7 @@ export default function PricingPage() {
                     <div className="flex items-center justify-between h-16">
                         <Link to="/" className="flex items-center gap-2">
                             <div className="w-10 h-10 rounded-xl bg-transparent flex items-center justify-center overflow-hidden">
-                                <img src="/logos/logo-bg.png" alt="Menu.IA" className="w-full h-full object-cover" />
+                                <img src="/logos/logo-bg.png" alt="Veco's" className="w-full h-full object-cover" />
                             </div>
                             <span className="font-heading font-black text-xl tracking-tighter">
                                 <span className="text-[#22C55E]">Menu</span>
@@ -67,20 +67,20 @@ export default function PricingPage() {
                         <PricingCard
                             name="Básico"
                             price="$39.900/mes"
-                            features={['100 pedidos/mes', '500 mensajes de WhatsApp', 'Menú QR interactivo', 'Sistema Fidelización (Puntos)', '50 Créditos Menu IA / tipo', 'Agente IA básico', 'Soporte por email']}
+                            features={['100 pedidos/mes', '500 mensajes de WhatsApp', 'Menú QR interactivo', 'Sistema Fidelización (Puntos)', '50 Créditos de IA / tipo', 'Agente IA básico', 'Soporte por email']}
                             onSelect={() => navigate('/register')}
                         />
                         <PricingCard
                             name="Pro"
                             price="$111.900/mes"
                             popular
-                            features={['400 pedidos/mes', '1.500 mensajes de WhatsApp', 'Sistema Fidelización (Puntos)', '120 Créditos Menu IA / tipo', 'Agente IA avanzado', 'Soporte prioritario']}
+                            features={['400 pedidos/mes', '1.500 mensajes de WhatsApp', 'Sistema Fidelización (Puntos)', '120 Créditos de IA / tipo', 'Agente IA avanzado', 'Soporte prioritario']}
                             onSelect={() => navigate('/register')}
                         />
                         <PricingCard
                             name="Premium"
                             price="$209.900/mes"
-                            features={['Pedidos ilimitados', '3.000 mensajes de WhatsApp', 'Sistema Fidelización (Puntos)', '300 Créditos Menu IA / tipo', 'Agente IA Personalizado', 'Gerente de cuenta VIP']}
+                            features={['Pedidos ilimitados', '3.000 mensajes de WhatsApp', 'Sistema Fidelización (Puntos)', '300 Créditos de IA / tipo', 'Agente IA Personalizado', 'Gerente de cuenta VIP']}
                             onSelect={() => navigate('/register')}
                         />
                     </div>
@@ -94,7 +94,7 @@ export default function PricingPage() {
                         ¿Listo para <span className="text-[#22C55E]">transformar tu negocio?</span>
                     </h2>
                     <p className="text-xl text-gray-600 mb-10 max-w-2xl mx-auto font-medium">
-                        Únete a cientos de negocios colombianos que ya están modernizando su gestión con Menu.IA.
+                        Únete a cientos de negocios colombianos que ya están modernizando su gestión con Veco's.
                     </p>
                     <Button
                         size="lg"
@@ -113,12 +113,12 @@ export default function PricingPage() {
                     <div className="flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-left">
                         <div className="flex items-center gap-2">
                             <div className="w-8 h-8 rounded-lg overflow-hidden bg-white/10 flex items-center justify-center">
-                                <img src="/logos/logo.png" alt="Menu.IA" className="w-full h-full object-contain" />
+                                <img src="/logos/logo.png" alt="Veco's" className="w-full h-full object-contain" />
                             </div>
-                            <span className="font-heading font-bold text-white uppercase tracking-tighter">MENU.IA</span>
+                            <span className="font-heading font-bold text-white uppercase tracking-tighter">VECO'S</span>
                         </div>
                         <p className="text-sm max-w-xs md:max-w-none">
-                            © 2026 Menu.IA. Hecho con amor para negocios apasionados.
+                            © 2026 Veco's. Hecho con amor para negocios apasionados.
                         </p>
                     </div>
                 </div>

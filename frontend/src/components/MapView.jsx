@@ -23,7 +23,7 @@ function RecenterMap({ lat, lng }) {
 async function geocode(query) {
     const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1&countrycodes=co,ve,mx,ar,cl,pe,ec,bo,py,uy,br`;
     const res = await fetch(url, {
-        headers: { 'Accept-Language': 'es', 'User-Agent': 'MenuIA-App/1.0' }
+        headers: { 'Accept-Language': 'es', 'User-Agent': 'Vecos-App/1.0' }
     });
     const data = await res.json();
     return data && data.length > 0 ? { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) } : null;

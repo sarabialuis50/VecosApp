@@ -139,10 +139,10 @@ export default function MiPerfilPage() {
             const dataUrl = event.target.result;
             setBusinessData(prev => ({ ...prev, [field]: dataUrl }));
             if (field === 'logo_url') {
-                localStorage.setItem('fogon_mesa_logo', dataUrl);
+                localStorage.setItem('vecos_logo', dataUrl);
                 if (setUser) setUser(prev => ({ ...prev, logo_url: dataUrl }));
             } else if (field === 'banner_url') {
-                localStorage.setItem('fogon_mesa_banner', dataUrl);
+                localStorage.setItem('vecos_banner', dataUrl);
                 if (setUser) setUser(prev => ({ ...prev, banner_url: dataUrl }));
             }
         };
@@ -158,10 +158,10 @@ export default function MiPerfilPage() {
             if (response.data?.url) {
                 setBusinessData(prev => ({ ...prev, [field]: response.data.url }));
                 if (field === 'logo_url') {
-                    localStorage.setItem('fogon_mesa_logo', response.data.url);
+                    localStorage.setItem('vecos_logo', response.data.url);
                     if (setUser) setUser(prev => ({ ...prev, logo_url: response.data.url }));
                 } else if (field === 'banner_url') {
-                    localStorage.setItem('fogon_mesa_banner', response.data.url);
+                    localStorage.setItem('vecos_banner', response.data.url);
                     if (setUser) setUser(prev => ({ ...prev, banner_url: response.data.url }));
                 }
             }
@@ -207,8 +207,8 @@ export default function MiPerfilPage() {
                     }
                 }
 
-                const savedLogo = typeof window !== 'undefined' ? localStorage.getItem('fogon_mesa_logo') : null;
-                const savedBanner = typeof window !== 'undefined' ? localStorage.getItem('fogon_mesa_banner') : null;
+                const savedLogo = typeof window !== 'undefined' ? localStorage.getItem('vecos_logo') : null;
+                const savedBanner = typeof window !== 'undefined' ? localStorage.getItem('vecos_banner') : null;
 
                 setBusinessData(prev => ({
                     ...prev,
@@ -284,11 +284,11 @@ export default function MiPerfilPage() {
         setSaving(true);
         try {
             if (businessData.logo_url) {
-                localStorage.setItem('fogon_mesa_logo', businessData.logo_url);
+                localStorage.setItem('vecos_logo', businessData.logo_url);
                 if (setUser) setUser(prev => ({ ...prev, logo_url: businessData.logo_url }));
             }
             if (businessData.banner_url) {
-                localStorage.setItem('fogon_mesa_banner', businessData.banner_url);
+                localStorage.setItem('vecos_banner', businessData.banner_url);
                 if (setUser) setUser(prev => ({ ...prev, banner_url: businessData.banner_url }));
             }
             try {
@@ -402,7 +402,7 @@ export default function MiPerfilPage() {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:flex gap-3 w-full md:w-auto">
                         <Button variant="outline" asChild className="rounded-2xl h-12 px-6 border-gray-200 hover:bg-gray-50 text-[#111814] font-bold gap-2 w-full md:w-auto flex justify-center">
-                            <Link to="/demo-restaurante" target="_blank" rel="noopener noreferrer">
+                            <Link to="/menu" target="_blank" rel="noopener noreferrer">
                                 <Eye className="w-4 h-4" />
                                 Ver Menú
                                 <ArrowUpRight className="w-4 h-4 opacity-50" />
@@ -856,11 +856,11 @@ export default function MiPerfilPage() {
                                     <div className="flex gap-2">
                                         <Input
                                             readOnly
-                                            value="https://fogonymesa.com"
+                                            value={typeof window !== 'undefined' ? `${window.location.origin}/menu` : ''}
                                             className="h-10 bg-white border-dashed rounded-xl text-xs font-mono text-[#111814]"
                                         />
                                         <Button variant="ghost" size="icon" className="rounded-xl hover:bg-white" onClick={() => {
-                                            navigator.clipboard.writeText("https://fogonymesa.com");
+                                            navigator.clipboard.writeText(`${window.location.origin}/menu`);
                                             toast.success('Link copiado');
                                         }}>
                                             <Share2 className="w-4 h-4 text-[#22C55E]" />

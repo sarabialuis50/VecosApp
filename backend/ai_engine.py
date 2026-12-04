@@ -1,5 +1,5 @@
 """
-Motor central de IA de Menu.IA.
+Motor central de IA de Veco's.
 
 Reparto de proveedores:
   - DeepSeek  -> motor principal de la aplicación: chat web con clientes (pedidos,

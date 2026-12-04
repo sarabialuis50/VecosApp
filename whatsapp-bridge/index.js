@@ -17,6 +17,7 @@ const PORT = Number(process.env.PORT || process.env.BRIDGE_PORT || 3005);
 const HOST = process.env.HOST || '0.0.0.0';
 const BACKEND_BRIDGE_URL =
   process.env.BACKEND_BRIDGE_URL || 'http://127.0.0.1:8000/api/whatsapp/bridge';
+const BRIDGE_TOKEN = (process.env.WHATSAPP_BRIDGE_TOKEN || '').trim();
 
 const state = {
   status: 'starting', // starting | qr | connected | reconnecting
@@ -146,7 +147,10 @@ async function startWhatsApp() {
 
         const res = await fetch(BACKEND_BRIDGE_URL, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(BRIDGE_TOKEN ? { 'X-Bridge-Token': BRIDGE_TOKEN } : {}),
+          },
           body: JSON.stringify({
             from_phone: fromPhone,
             message,
@@ -187,7 +191,7 @@ function renderHtml() {
           <div class="check">✓</div>
           <h2>¡WhatsApp vinculado!</h2>
           <p>Número activo: <strong>+${state.connectedPhone}</strong> (${state.connectedName})</p>
-          <p class="sub">Cualquier persona que escriba a este número recibirá respuestas en vivo del agente de <strong>Fogón & Mesa (OpenAI)</strong>.</p>
+          <p class="sub">Cualquier persona que escriba a este número recibirá respuestas en vivo del agente de <strong>Veco's (OpenAI)</strong>.</p>
           <p class="sub">Mensajes respondidos en esta sesión: <strong>${state.messagesHandled}</strong></p>
           <form method="POST" action="/logout">
             <button type="submit" class="btn-danger">Desvincular número y generar nuevo QR</button>
@@ -218,7 +222,7 @@ function renderHtml() {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="refresh" content="5" />
-  <title>Puente WhatsApp · Fogón & Mesa</title>
+  <title>Puente WhatsApp · Veco's</title>
   <style>
     body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #181615; color: #FBF9F5; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
     .card { width: 100%; max-width: 440px; background: #231F1D; border: 1px solid rgba(255,255,255,0.1); border-radius: 24px; padding: 28px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
@@ -239,7 +243,7 @@ function renderHtml() {
 </head>
 <body>
   <div class="card">
-    <h1>WhatsApp Bridge · Fogón & Mesa</h1>
+    <h1>WhatsApp Bridge · Veco's</h1>
     <p class="subtitle">Conectado al agente de OpenAI en <code>${BACKEND_BRIDGE_URL}</code></p>
     ${statusBadge}
     ${bodyContent}

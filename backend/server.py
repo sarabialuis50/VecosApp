@@ -54,20 +54,18 @@ from models import LoyaltyConfig, LoyaltyConfigCreate, LoyaltyConfigUpdate
 from models import CustomerPoints, CustomerPointsPublic, CustomerCreate, PointsTransaction
 from models import RedeemPointsRequest, RedeemPointsResponse, AwardPointsRequest
 from models import MenuItem, MenuItemCreate, MenuItemOption, MenuItemOptionCreate, MenuItemTag, MenuItemTagCreate, MarketingAISuggestionRequest
-from models import (
-    Brand, GlobalCategory, GlobalProduct, SedeProduct,
-    GlobalIngredient, GlobalRecipe, RecipeIngredient,
-    SedeInventory, InventoryTransaction,
-    LoyaltyAccount, LoyaltyTransaction,
-    # New catalog response/request models
-    SedeMenuItemResponse,
-    GlobalProductCreate, GlobalProductUpdate,
-    SedeProductUpsert,
-    GlobalCategoryCreate, GlobalCategoryUpdate,
-)
 from models_client import Cliente, ClienteCreate, ClienteUpdate
 from models_client import Address, AddressCreate, AddressUpdate
 from models_client import OTPRequest, OTPVerify, ClientTokenResponse, PINLogin, UpdatePINRequest, ResetPINRequest, RecoveryInfo, ChangePhoneRequestOTP, ChangePhoneVerify
+
+from security import (
+    enforce_rate_limit,
+    generate_otp,
+    hash_otp,
+    require_bridge_token,
+    validate_mercadopago_signature,
+    validate_twilio_signature,
+)
 
 # Supabase connection (Optional / Standalone fallback)
 url: str = os.environ.get("SUPABASE_URL") or "https://placeholder.supabase.co"
@@ -80,10 +78,44 @@ except Exception as e:
 import mercadopago
 
 # --- CONFIG ---
-SECRET_KEY = os.environ.get("JWT_SECRET", "secret-key")
+SECRET_KEY = (os.environ.get("JWT_SECRET") or "").strip()
+if not SECRET_KEY:
+    _is_dev = (
+        os.environ.get("ENVIRONMENT", "").lower() in ("dev", "development", "local")
+        or os.environ.get("DEBUG", "").lower() == "true"
+    )
+    if _is_dev:
+        SECRET_KEY = secrets.token_urlsafe(48)
+        logger.warning(
+            "JWT_SECRET no configurado. Usando un secreto efímero de desarrollo; "
+            "los tokens dejarán de ser válidos al reiniciar el backend."
+        )
+    else:
+        raise RuntimeError(
+            "JWT_SECRET no está configurado. Define esta variable de entorno "
+            "antes de iniciar el backend."
+        )
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 30 # 30 days
 ACCESS_TOKEN_EXPIRE_HOURS = 24 * 30
+
+SUPPORT_EMAIL = (os.environ.get("SUPPORT_EMAIL") or "").strip()
+
+
+def _payer_email(business) -> str:
+    """Correo del pagador para MercadoPago. Vacío si no hay uno configurado."""
+    return (getattr(business, "email", None) or SUPPORT_EMAIL or "").strip()
+
+
+def _mp_payer(business) -> dict:
+    """Objeto payer de MercadoPago; se omite si no hay correo configurado."""
+    email = _payer_email(business)
+    return {"email": email} if email else {}
+
+
+def frontend_base_url() -> str:
+    """URL pública del frontend, configurable por entorno."""
+    return (os.environ.get("FRONTEND_URL") or "http://localhost:5173").strip().rstrip("/")
 
 # --- AI CREDIT CONFIG ---
 # --- PLAN CONFIG ---
@@ -147,9 +179,13 @@ PLAN_CONFIG = {
 }
 
 # Initialize MercadoPago SDK
-mp_access_token = os.environ.get("MERCADOPAGO_ACCESS_TOKEN")
+mp_access_token = (
+    os.environ.get("MP_ACCESS_TOKEN")
+    or os.environ.get("MERCADOPAGO_ACCESS_TOKEN")
+    or ""
+).strip()
 if not mp_access_token:
-    logger.warning("MERCADOPAGO_ACCESS_TOKEN not found in environment variables. MercadoPago features will be disabled.")
+    logger.warning("MP_ACCESS_TOKEN no configurado. Las funciones de MercadoPago estarán deshabilitadas.")
     # Initialize with a dummy string to avoid ValueError if the SDK is called, 
     # but we should handle this in the payment routes too.
     mp_sdk = mercadopago.SDK("MISSING_TOKEN")
@@ -160,26 +196,28 @@ else:
 security = HTTPBearer()
 
 # Create the main app
-app = FastAPI(title="Menu.IA API", version="1.0.0")
+app = FastAPI(title="Veco's API", version="1.0.0")
 
 @app.get("/")
 async def health_check():
-    return {"status": "ok", "message": "Menu.IA API is running"}
+    return {"status": "ok", "message": "Veco's API is running"}
 
 @app.get("/api/geocoding/reverse")
-async def reverse_geocode_api(lat: float, lng: float):
+async def reverse_geocode_api(lat: float, lng: float, request: Request):
+    enforce_rate_limit(request, "geocode:reverse", limit=30, window_seconds=60)
     api_key = os.environ.get("GOOGLE_MAPS_API_KEY")
     if not api_key:
         return {"error": "config_error", "message": "Google Maps API Key not found"}
-    
+
     url = f"https://maps.googleapis.com/maps/api/geocode/json?latlng={lat},{lng}&key={api_key}"
     try:
-        res = requests.get(url).json()
+        res = requests.get(url, timeout=5).json()
         if res.get("status") == "OK":
             return {"address": res["results"][0]["formatted_address"]}
         return {"error": res.get("status"), "message": res.get("error_message")}
     except Exception as e:
-        return {"error": "request_error", "message": str(e)}
+        logger.error(f"Error en geocodificación inversa: {e}")
+        return {"error": "request_error"}
 
 def _populate_business_wa_fields(business_doc: dict):
     """Internal helper to populate dynamic campaign & whatsapp fields based on plan."""
@@ -211,16 +249,12 @@ cors_origins_str = os.environ.get("CORS_ORIGINS", "")
 if cors_origins_str:
     cors_origins = [origin.strip() for origin in cors_origins_str.split(",") if origin.strip()]
 else:
-    # Fallback to hardcoded list if env var is missing
+    # Fallback for local development. Production origins come from CORS_ORIGINS
+    # and FRONTEND_URL.
     cors_origins = [
-        "https://menuia.co",
-        "https://www.menuia.co",
-        "https://menuia.co/",
-        "https://www.menuia.co/",
-        "https://menuia-production.up.railway.app",
         "http://localhost:3000",
         "http://localhost:5173",
-        "http://localhost:8000"
+        "http://127.0.0.1:5173",
     ]
 
 # Include FRONTEND_URL automatically in CORS origins (for Render / custom domains)
@@ -237,7 +271,7 @@ if os.environ.get("ALLOW_ALL_CORS") == "True":
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
-    allow_origin_regex=r"https://.*\.onrender\.com" if "*" not in cors_origins else None,
+    allow_origin_regex=(os.environ.get("CORS_ORIGIN_REGEX") or None),
     allow_credentials=True if "*" not in cors_origins else False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -562,11 +596,13 @@ async def get_current_client(credentials: HTTPAuthorizationCredentials = Depends
     except jwt.PyJWTError as e:
         logger.error(f"JWT Error: {e}")
         raise HTTPException(status_code=401, detail="Token de cliente inválido o expirado")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error validating client token: {e}")
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Error interno validando sesión: {str(e)}")
+        raise HTTPException(status_code=500, detail="Error interno validando sesión")
 
 
 def serialize_datetime(obj):
@@ -651,7 +687,7 @@ def format_order_summary_wa(business_name: str, order: Order, slug: str = None) 
 
     link_text = ""
     if slug:
-        link_text = f"🔗 Ver mi pedido / Pedir de nuevo: https://menuia.co/{slug}/menu\n\n"
+        link_text = f"🔗 Ver mi pedido / Pedir de nuevo: {frontend_base_url()}/{slug}/menu\n\n"
 
     order_id_display = f"`{str(order.numero_secuencial).zfill(8)}`" if order.numero_secuencial else f"`{order.id[:8].upper()}`" if isinstance(order.id, str) else f"`{str(order.id)}`"
 
@@ -679,7 +715,7 @@ def format_order_summary_wa(business_name: str, order: Order, slug: str = None) 
 # ============ HEALTH CHECK ============
 @api_router.get("/")
 async def root():
-    return {"message": "Menu.IA API v1.0", "status": "running"}
+    return {"message": "Veco's API v1.0", "status": "running"}
 
 
 @api_router.get("/health")
@@ -689,7 +725,8 @@ async def health_check():
 
 # ============ AUTH ROUTES ============
 @api_router.post("/auth/register", response_model=TokenResponse)
-async def register_business(data: BusinessCreate):
+async def register_business(data: BusinessCreate, request: Request):
+    enforce_rate_limit(request, "auth:register", limit=10, window_seconds=3600)
     try:
         # Check if email exists
         response = supabase.table('negocios').select('id').eq('email', data.email).execute()
@@ -726,8 +763,8 @@ async def register_business(data: BusinessCreate):
         try:
              cols_res = supabase.table('negocios').select('*').limit(1).execute()
              db_cols = cols_res.data[0].keys() if cols_res.data else []
-        except:
-             db_cols = []
+        except Exception:
+            db_cols = []
              
         # Fallback if we can't get columns easily - but we know the core ones
         core_cols = ['id', 'nombre', 'slug', 'slogan', 'descripcion', 'direccion', 'telefono', 'whatsapp', 'horarios', 'logo_url', 'banner_url', 'email', 'password_hash']
@@ -762,7 +799,14 @@ async def register_business(data: BusinessCreate):
 
 
 @api_router.post("/auth/login", response_model=TokenResponse)
-async def login_business(data: BusinessLogin):
+async def login_business(data: BusinessLogin, request: Request):
+    enforce_rate_limit(
+        request,
+        "auth:login",
+        limit=10,
+        window_seconds=900,
+        identity=(data.email or "").strip().lower() or None,
+    )
     logger.info(f"Login attempt for email: {data.email}")
     response = supabase.table('negocios').select('*').eq('email', data.email).execute()
     if not response.data:
@@ -864,7 +908,14 @@ async def login_employee(slug: str, data: EmployeeLogin):
 
 
 @api_router.post("/auth/forgot-password")
-async def forgot_password(data: ForgotPasswordRequest):
+async def forgot_password(data: ForgotPasswordRequest, request: Request):
+    enforce_rate_limit(
+        request,
+        "auth:forgot-password",
+        limit=5,
+        window_seconds=3600,
+        identity=(data.email or "").strip().lower() or None,
+    )
     try:
         # Usar el servicio nativo de Supabase Auth
         # Esto enviará automáticamente el correo desde Supabase
@@ -880,7 +931,8 @@ async def forgot_password(data: ForgotPasswordRequest):
 
 
 @api_router.post("/auth/reset-password")
-async def reset_password(data: ResetPasswordRequest):
+async def reset_password(data: ResetPasswordRequest, request: Request):
+    enforce_rate_limit(request, "auth:reset-password", limit=10, window_seconds=3600)
     # Verify token
     res = supabase.table('password_reset_tokens').select('*').eq('token', data.token).execute()
     if not res.data:
@@ -972,7 +1024,10 @@ async def get_business_by_slug(slug: str):
                 expires_dt = datetime.fromisoformat(plan_expires_at.replace('Z', '+00:00'))
                 if expires_dt < now:
                     raise HTTPException(status_code=403, detail="Este menú no está disponible por el momento (periodo de prueba finalizado).")
-            except: pass
+            except HTTPException:
+                raise
+            except (ValueError, TypeError) as date_err:
+                logger.warning(f"No se pudo interpretar plan_expires_at: {date_err}")
 
         # 2. Credits Check
         trial_limits = PLAN_CONFIG['trial']
@@ -990,12 +1045,11 @@ async def get_business_by_slug(slug: str):
 
 @api_router.put("/business/{slug}", response_model=BusinessPublic)
 async def update_business(slug: str, data: Dict[str, Any], business: Business = Depends(get_current_business)):
-    target_res = supabase.table('negocios').select('id, slug, parent_id').eq('slug', slug).execute()
+    target_res = supabase.table('negocios').select('id, slug').eq('slug', slug).execute()
     if not target_res.data:
         raise HTTPException(status_code=404, detail="Negocio no encontrado")
-        
-    target_business = target_res.data[0]
-    if business.slug != slug and target_business.get('parent_id') != business.id:
+
+    if business.slug != slug:
         raise HTTPException(status_code=403, detail="No autorizado")
     
     # Filter data to only allowed fields
@@ -1270,11 +1324,27 @@ async def get_products(slug: str, categoria: Optional[str] = None):
     
     query = supabase.table('menu_items').select('*').eq('negocio_id', business_id)
     if categoria:
-        query = query.eq('category', categoria)
+        query = query.eq('categoria', categoria)
     
     try:
         response = query.execute()
         items = response.data
+
+        associations = {}
+        item_ids = [i.get('id') for i in items if i.get('id')]
+        if item_ids:
+            try:
+                assoc_res = (
+                    supabase.table('menu_item_ingredients')
+                    .select('*')
+                    .in_('menu_item_id', item_ids)
+                    .execute()
+                )
+                for link in (assoc_res.data or []):
+                    associations.setdefault(link['menu_item_id'], []).append(link)
+            except Exception as assoc_err:
+                logger.warning(f"No se pudieron cargar ingredientes de productos: {assoc_err}")
+
         # Map menu_items fields back to Product model for compatibility
         products = []
         for item in items:
@@ -1305,7 +1375,8 @@ async def get_products(slug: str, categoria: Optional[str] = None):
                 "is_vegan": bool(item.get("is_vegan", False)),
                 "is_vegetarian": bool(item.get("is_vegetarian", False)),
                 "is_gluten_free": bool(item.get("is_gluten_free", False)),
-                "is_spicy": bool(item.get("is_spicy", False))
+                "is_spicy": bool(item.get("is_spicy", False)),
+                "menu_item_ingredients": associations.get(item.get("id"), []),
             }
             products.append(Product(**p_dict))
         return products
@@ -1315,6 +1386,30 @@ async def get_products(slug: str, categoria: Optional[str] = None):
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error al obtener productos: {str(e)}")
+
+
+def _sync_product_ingredients(product_id: str, links: Optional[List[Dict[str, Any]]]) -> None:
+    """Reemplaza las asociaciones plato-ingrediente de un producto."""
+    if links is None:
+        return
+    try:
+        supabase.table('menu_item_ingredients').delete().eq('menu_item_id', product_id).execute()
+        rows = []
+        for link in links:
+            ingredient_id = link.get('ingredient_id')
+            if not ingredient_id:
+                continue
+            rows.append({
+                'menu_item_id': product_id,
+                'ingredient_id': ingredient_id,
+                'is_required': bool(link.get('is_required', True)),
+                'quantity': link.get('quantity'),
+                'unit': link.get('unit'),
+            })
+        if rows:
+            supabase.table('menu_item_ingredients').insert(rows).execute()
+    except Exception as e:
+        logger.warning(f"No se pudieron guardar ingredientes del producto {product_id}: {e}")
 
 
 @api_router.post("/products/{slug}", response_model=Product)
@@ -1342,20 +1437,23 @@ async def create_product(slug: str, data: ProductCreate, business: Business = De
         except Exception as e:
             logger.error(f"Error in auto-nutrition: {e}")
     
-    # Map Product fields to menu_items table fields
+    # Map Product fields to the real menu_items columns (Spanish schema, with English compatibility).
+    columns = _menu_item_columns()
     menu_item_dict = {
         "id": product.id,
         "negocio_id": business.id,
-        "name": product.nombre,
-        "description": product.descripcion,
-        "base_price": product.precio,
-        "category": product.categoria,
-        "image_url": product.imagen,
-        "available": product.disponible,
-        "is_recommended": product.destacado,
+        "nombre": product.nombre,
+        "descripcion": product.descripcion,
+        "precio": product.precio,
+        "categoria": product.categoria,
+        "imagen": product.imagen,
+        "imagen_url": product.imagen,
+        "disponible": product.disponible,
+        "destacado": product.destacado,
+        "etiqueta": product.etiqueta,
+        "orden": product.orden,
         "precio_original": product.precio_original,
         "oferta_porcentaje": product.oferta_porcentaje,
-        "etiqueta": product.etiqueta,
         "modificadores": product.modificadores,
         "tamanos": product.tamanos,
         "opciones": product.opciones,
@@ -1368,21 +1466,26 @@ async def create_product(slug: str, data: ProductCreate, business: Business = De
         "is_vegetarian": product.is_vegetarian,
         "is_gluten_free": product.is_gluten_free,
         "is_spicy": product.is_spicy,
-        "currency": "COP" # Default
+        "currency": "COP",
+        # Alias en inglés para despliegues con el esquema nuevo.
+        "name": product.nombre,
+        "description": product.descripcion,
+        "base_price": product.precio,
+        "category": product.categoria,
+        "image_url": product.imagen,
+        "available": product.disponible,
+        "is_recommended": product.destacado,
     }
+    menu_item_dict = {k: v for k, v in menu_item_dict.items() if k in columns or k in {'id', 'negocio_id'}}
 
     try:
         data_dict = serialize_doc(menu_item_dict)
-        res = supabase.table('menu_items').insert(data_dict).execute()
+        supabase.table('menu_items').insert(data_dict).execute()
+        _sync_product_ingredients(product.id, product.menu_item_ingredients)
         return product
     except Exception as e:
         error_str = str(e)
         logger.error(f"Error creating product in menu_items: {error_str}")
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Error al crear producto: {error_str}")
-
-        logger.error(f"Error creating product: {error_str}")
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error al crear producto: {error_str}")
@@ -1393,37 +1496,46 @@ async def update_product(slug: str, product_id: str, data: ProductUpdate, busine
     if business.slug != slug:
         raise HTTPException(status_code=403, detail="No autorizado")
     
-    # Map ProductUpdate fields to menu_items table fields
-    mapping = {
-        'nombre': 'name',
-        'descripcion': 'description',
-        'precio': 'base_price',
-        'categoria': 'category',
-        'imagen': 'image_url',
-        'disponible': 'available',
-        'destacado': 'is_recommended'
-    }
-    
-    update_data = {}
-    for k, v in data.model_dump().items():
-        if v is not None:
-            target_key = mapping.get(k, k)
-            update_data[target_key] = v
+    # Map ProductUpdate fields to the real menu_items columns (Spanish schema).
+    columns = _menu_item_columns()
+    raw_update = data.model_dump()
+    ingredient_links = raw_update.pop('menu_item_ingredients', None)
 
-    if not update_data:
+    update_data = {}
+    for k, v in raw_update.items():
+        if v is not None:
+            update_data[k] = v
+            if k == 'imagen' and 'imagen_url' in columns:
+                update_data['imagen_url'] = v
+            elif k == 'disponible' and 'available' in columns:
+                update_data['available'] = v
+            elif k == 'destacado' and 'is_recommended' in columns:
+                update_data['is_recommended'] = v
+            elif k == 'nombre' and 'name' in columns:
+                update_data['name'] = v
+            elif k == 'descripcion' and 'description' in columns:
+                update_data['description'] = v
+            elif k == 'precio' and 'base_price' in columns:
+                update_data['base_price'] = v
+            elif k == 'categoria' and 'category' in columns:
+                update_data['category'] = v
+
+    update_data = {k: v for k, v in update_data.items() if k in columns}
+
+    if not update_data and ingredient_links is None:
         raise HTTPException(status_code=400, detail="No hay datos para actualizar")
 
     # If name or description changed, and no nutrition info provided in update, re-estimate?
-    has_name_change = 'name' in update_data or 'description' in update_data
+    has_name_change = 'nombre' in update_data or 'descripcion' in update_data
     has_nutri_input = any(k in update_data for k in ['nutri_kcal', 'nutri_proteina', 'nutri_carbohidratos', 'nutri_grasa'])
     
     if has_name_change and not has_nutri_input:
         # Get current data from menu_items
-        curr_res = supabase.table('menu_items').select('name, description').eq('id', product_id).execute()
+        curr_res = supabase.table('menu_items').select('nombre, descripcion').eq('id', product_id).execute()
         if curr_res.data:
             current = curr_res.data[0]
-            new_name = update_data.get('name', current.get('name'))
-            new_desc = update_data.get('description', current.get('description'))
+            new_name = update_data.get('nombre', current.get('nombre'))
+            new_desc = update_data.get('descripcion', current.get('descripcion'))
             
             try:
                 deduct_ai_credit(business.id, 'nutri', business)
@@ -1440,26 +1552,34 @@ async def update_product(slug: str, product_id: str, data: ProductUpdate, busine
                 logger.error(f"Error in re-estimation: {e}")
     
     try:
-        response = supabase.table('menu_items').update(update_data).match({
-            "id": product_id, 
-            "negocio_id": business.id
-        }).execute()
-        
+        if update_data:
+            response = supabase.table('menu_items').update(update_data).match({
+                "id": product_id,
+                "negocio_id": business.id
+            }).execute()
+        else:
+            response = supabase.table('menu_items').select('*').match({
+                "id": product_id,
+                "negocio_id": business.id
+            }).execute()
+
         if not response.data:
             raise HTTPException(status_code=404, detail="Producto no encontrado")
-        
+
+        _sync_product_ingredients(product_id, ingredient_links)
+
         # Map menu_items fields back to Product model for compatibility
         item = response.data[0]
         p_dict = {
             "id": item.get("id"),
             "negocio_id": item.get("negocio_id"),
-            "nombre": item.get("name"),
-            "descripcion": item.get("description"),
-            "precio": float(item.get("base_price", 0)),
-            "categoria": item.get("category"),
-            "imagen": item.get("image_url"),
-            "disponible": item.get("available"),
-            "destacado": item.get("is_recommended", False),
+            "nombre": item.get("name") or item.get("nombre"),
+            "descripcion": item.get("description") or item.get("descripcion"),
+            "precio": float(item.get("base_price") or item.get("precio") or 0),
+            "categoria": item.get("category") or item.get("categoria"),
+            "imagen": item.get("image_url") or item.get("imagen") or item.get("imagen_url"),
+            "disponible": item.get("available") if item.get("available") is not None else item.get("disponible", True),
+            "destacado": bool(item.get("is_recommended") if item.get("is_recommended") is not None else item.get("destacado", False)),
             "precio_original": float(item.get("precio_original")) if item.get("precio_original") else None,
             "oferta_porcentaje": item.get("oferta_porcentaje"),
             "etiqueta": item.get("etiqueta"),
@@ -1474,7 +1594,8 @@ async def update_product(slug: str, product_id: str, data: ProductUpdate, busine
             "is_vegan": item.get("is_vegan", False),
             "is_vegetarian": item.get("is_vegetarian", False),
             "is_gluten_free": item.get("is_gluten_free", False),
-            "is_spicy": item.get("is_spicy", False)
+            "is_spicy": item.get("is_spicy", False),
+            "menu_item_ingredients": ingredient_links,
         }
         return Product(**p_dict)
     except Exception as e:
@@ -1500,369 +1621,477 @@ async def delete_product(slug: str, product_id: str, business: Business = Depend
 
 
 
-# ============ CATALOG ROUTES (Multi-Sede Architecture) ============
+# ============ MENU ITEMS (catálogo único del negocio) ============
 
-@api_router.get("/menu-items/{slug}", response_model=List[SedeMenuItemResponse])
+_MENU_ITEM_FALLBACK_COLUMNS = {
+    'id', 'negocio_id', 'nombre', 'descripcion', 'precio', 'categoria',
+    'imagen', 'imagen_url', 'disponible', 'available', 'destacado',
+    'etiqueta', 'orden', 'created_at',
+}
+
+
+def _menu_item_columns() -> set:
+    """Columnas reales de menu_items (el esquema histórico usa español)."""
+    try:
+        res = supabase.table('menu_items').select('*').limit(1).execute()
+        if res.data:
+            return set(res.data[0].keys())
+    except Exception as e:
+        logger.warning(f"No se pudieron leer columnas de menu_items: {e}")
+    return set(_MENU_ITEM_FALLBACK_COLUMNS)
+
+
+def _menu_item_row_from_upsert(data, columns: set) -> dict:
+    raw = data.model_dump(exclude_unset=True)
+    name = raw.pop('name', None)
+    mapping = {
+        'name': 'nombre',
+        'description': 'descripcion',
+        'base_price': 'precio',
+        'category': 'categoria',
+        'image_url': 'imagen',
+        'available': 'disponible',
+        'is_recommended': 'destacado',
+    }
+    row = {mapping.get(k, k): v for k, v in raw.items()}
+    if name is not None:
+        row['nombre'] = name
+    return {k: v for k, v in row.items() if k in columns}
+
+
+@api_router.get("/menu-items/{slug}")
 async def get_menu_items(slug: str):
-    """
-    Endpoint principal del menú público para una sede.
-    Lee del catálogo maestro (global_products) aplicando los overrides locales
-    de sede_products (precio_local, activo, disponible, config_adicional).
-    El campo 'id' en la respuesta siempre es el global_product_id para que
-    el motor de inventario (process_inventory_for_order) funcione correctamente.
-    """
-    # 1. Resolver la sede (negocio) a partir del slug
+    """Devuelve el menú del negocio a partir de su slug."""
+    slug = slug.lower().strip().rstrip('/')
     negocio_res = supabase.table('negocios').select('id').eq('slug', slug).execute()
     if not negocio_res.data:
-        raise HTTPException(status_code=404, detail="Sede no encontrada")
-    sede_id = negocio_res.data[0]['id']
+        raise HTTPException(status_code=404, detail="Negocio no encontrado")
+    negocio_id = negocio_res.data[0]['id']
 
-    # 2. Obtener todos los sede_products activos para esta sede,
-    #    con JOIN implícito a global_products y su categoría
-    sp_data = []
     try:
-        sp_res = supabase.table('sede_products').select(
-            'id, activo, disponible, precio_local, config_adicional, '
-            'global_products(id, nombre, descripcion, imagen, precio_base, category_id, '
-            'global_categories(id, nombre))'
-        ).eq('sede_id', sede_id).eq('activo', True).execute()
-        sp_data = sp_res.data or []
-    except Exception as e:
-        logger.warning(f"sede_products unavailable for slug '{slug}', falling back to legacy menu_items: {e}")
-
-    if not sp_data:
-        # Fallback a menu_items clásico o lista vacía si aún no hay registros
-        try:
-            legacy_res = supabase.table('menu_items').select('*').eq('negocio_id', sede_id).order('created_at', desc=True).execute()
-            return [MenuItem(**item) for item in (legacy_res.data or [])]
-        except Exception as legacy_err:
-            logger.warning(f"Legacy menu_items fallback also unavailable for slug '{slug}': {legacy_err}")
-            return []
-
-    # 3. Mapear cada fila al DTO de respuesta SedeMenuItemResponse
-    items: List[SedeMenuItemResponse] = []
-    for row in sp_data:
-        gp = row.get('global_products') or {}
-        cat = gp.get('global_categories') or {}
-        config = row.get('config_adicional') or {}
-
-        precio_base = float(gp.get('precio_base', 0))
-        precio_local = float(row['precio_local']) if row.get('precio_local') is not None else None
-        precio_vigente = precio_local if precio_local is not None else precio_base
-
-        item = SedeMenuItemResponse(
-            id=gp['id'],
-            sede_product_id=row['id'],
-            nombre=gp.get('nombre', ''),
-            descripcion=gp.get('descripcion'),
-            imagen=gp.get('imagen'),
-            category_id=gp.get('category_id'),
-            category_nombre=cat.get('nombre') if cat else None,
-            precio_base=precio_base,
-            precio_local=precio_local,
-            precio_vigente=precio_vigente,
-            activo=row.get('activo', True),
-            disponible=row.get('disponible', True),
-            # Extended config comes from sede_products.config_adicional
-            modificadores=config.get('modificadores'),
-            tamanos=config.get('tamanos'),
-            opciones=config.get('opciones'),
-            etiqueta=config.get('etiqueta'),
-            is_recommended=config.get('is_recommended', False),
-            is_spicy=config.get('is_spicy', False),
-            is_vegan=config.get('is_vegan', False),
-            is_vegetarian=config.get('is_vegetarian', False),
-            is_gluten_free=config.get('is_gluten_free', False),
-            allergens=config.get('allergens', []),
-            prep_time_minutes=config.get('prep_time_minutes'),
+        res = (
+            supabase.table('menu_items')
+            .select('*')
+            .eq('negocio_id', negocio_id)
+            .order('created_at', desc=True)
+            .execute()
         )
-        items.append(item)
-
-    return items
-
-
-# --- Legacy endpoints (deprecated, kept for backward compatibility) ---
-@api_router.post("/menu-items/{slug}", deprecated=True)
-async def create_menu_item_legacy(slug: str):
-    raise HTTPException(
-        status_code=501,
-        detail="Este endpoint está deprecado. Usa POST /catalog/global-products para crear productos en el catálogo maestro, y PUT /catalog/sedes/{sede_slug}/products/{product_id} para configurar la disponibilidad por sede."
-    )
-
-
-@api_router.put("/menu-items/{slug}/{item_id}", deprecated=True)
-async def update_menu_item_legacy(slug: str, item_id: str):
-    raise HTTPException(
-        status_code=501,
-        detail="Este endpoint está deprecado. Usa PATCH /catalog/global-products/{product_id} para actualizar el catálogo maestro, o PUT /catalog/sedes/{sede_slug}/products/{product_id} para overrides locales."
-    )
-
-
-@api_router.delete("/menu-items/{slug}/{item_id}", deprecated=True)
-async def delete_menu_item_legacy(slug: str, item_id: str):
-    raise HTTPException(
-        status_code=501,
-        detail="Este endpoint está deprecado. Desactiva el producto en la sede usando PUT /catalog/sedes/{sede_slug}/products/{product_id} con activo=false."
-    )
-
-
-# ============ CATALOG ADMIN ROUTES ============
-
-# --- Global Categories ---
-@api_router.get("/catalog/categories/{brand_slug}", response_model=List[GlobalCategory])
-async def get_global_categories(brand_slug: str, business: Business = Depends(get_current_business)):
-    """Lista todas las categorías del catálogo maestro para una marca."""
-    brand_res = supabase.table('brands').select('id').eq('slug', brand_slug).execute()
-    if not brand_res.data:
-        raise HTTPException(status_code=404, detail="Marca no encontrada")
-    brand_id = brand_res.data[0]['id']
-    res = supabase.table('global_categories').select('*').eq('brand_id', brand_id).order('orden').execute()
-    return [GlobalCategory(**c) for c in res.data]
-
-
-@api_router.post("/catalog/categories", response_model=GlobalCategory)
-async def create_global_category(data: GlobalCategoryCreate, business: Business = Depends(get_current_business)):
-    """Crea una nueva categoría en el catálogo maestro."""
-    row = data.model_dump()
-    row['id'] = str(uuid.uuid4())
-    row['created_at'] = datetime.now(timezone.utc).isoformat()
-    row['updated_at'] = datetime.now(timezone.utc).isoformat()
-    try:
-        res = supabase.table('global_categories').insert(row).execute()
-        if not res.data:
-            raise HTTPException(status_code=500, detail="Error al crear categoría")
-        return GlobalCategory(**res.data[0])
     except Exception as e:
-        logger.error(f"Error creating global category: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error getting menu items for '{slug}': {e}")
+        raise HTTPException(status_code=500, detail="Error al obtener el menú")
+
+    return res.data or []
 
 
-@api_router.patch("/catalog/categories/{category_id}", response_model=GlobalCategory)
-async def update_global_category(category_id: str, data: GlobalCategoryUpdate, business: Business = Depends(get_current_business)):
-    """Actualiza nombre u orden de una categoría del catálogo maestro."""
-    update = {k: v for k, v in data.model_dump().items() if v is not None}
-    update['updated_at'] = datetime.now(timezone.utc).isoformat()
+class MenuItemUpsert(BaseModel):
+    """Campos editables de un producto del menú (nombres de columna de menu_items)."""
+    name: Optional[str] = None
+    description: Optional[str] = None
+    base_price: Optional[float] = None
+    currency: Optional[str] = None
+    category: Optional[str] = None
+    image_url: Optional[str] = None
+    etiqueta: Optional[str] = None
+    is_recommended: Optional[bool] = None
+    precio_original: Optional[float] = None
+    oferta_porcentaje: Optional[int] = None
+    is_spicy: Optional[bool] = None
+    is_vegan: Optional[bool] = None
+    is_vegetarian: Optional[bool] = None
+    is_gluten_free: Optional[bool] = None
+    allergens: Optional[List[str]] = None
+    prep_time_minutes: Optional[int] = None
+    available: Optional[bool] = None
+    available_from: Optional[str] = None
+    available_to: Optional[str] = None
+    notes: Optional[str] = None
+    nutri_kcal: Optional[int] = None
+    nutri_proteina: Optional[str] = None
+    nutri_carbohidratos: Optional[str] = None
+    nutri_grasa: Optional[str] = None
+    modificadores: Optional[List[Dict[str, Any]]] = None
+    tamanos: Optional[List[Dict[str, Any]]] = None
+    opciones: Optional[List[Dict[str, Any]]] = None
+
+
+@api_router.post("/menu-items/{slug}")
+async def create_menu_item(
+    slug: str,
+    data: MenuItemUpsert,
+    business: Business = Depends(get_current_business),
+):
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
+
+    columns = _menu_item_columns()
+    row = _menu_item_row_from_upsert(data, columns)
+    if not str(row.get('nombre') or '').strip():
+        raise HTTPException(status_code=400, detail="El nombre del producto es obligatorio")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    row.update({"id": str(uuid.uuid4()), "negocio_id": business.id})
+    if 'created_at' in columns:
+        row['created_at'] = now_iso
+    if 'updated_at' in columns:
+        row['updated_at'] = now_iso
+
     try:
-        res = supabase.table('global_categories').update(update).eq('id', category_id).execute()
-        if not res.data:
-            raise HTTPException(status_code=404, detail="Categoría no encontrada")
-        return GlobalCategory(**res.data[0])
+        res = supabase.table('menu_items').insert(serialize_doc(row)).execute()
+        return res.data[0] if res.data else row
     except Exception as e:
-        logger.error(f"Error updating category {category_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error creating menu item: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al crear producto: {e}")
 
 
-@api_router.delete("/catalog/categories/{category_id}")
-async def delete_global_category(category_id: str, business: Business = Depends(get_current_business)):
-    """Elimina una categoría del catálogo maestro."""
+@api_router.put("/menu-items/{slug}/{item_id}")
+async def update_menu_item(
+    slug: str,
+    item_id: str,
+    data: MenuItemUpsert,
+    business: Business = Depends(get_current_business),
+):
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
+
+    columns = _menu_item_columns()
+    updates = _menu_item_row_from_upsert(data, columns)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No hay cambios para aplicar")
+    if 'updated_at' in columns:
+        updates['updated_at'] = datetime.now(timezone.utc).isoformat()
+
     try:
-        supabase.table('global_categories').delete().eq('id', category_id).execute()
-        return {"message": "Categoría eliminada"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# --- Global Products (Catálogo Maestro) ---
-@api_router.get("/catalog/products/{brand_slug}", response_model=List[GlobalProduct])
-async def get_global_products(brand_slug: str, business: Business = Depends(get_current_business)):
-    """Lista todos los productos del catálogo maestro para una marca."""
-    brand_res = supabase.table('brands').select('id').eq('slug', brand_slug).execute()
-    if not brand_res.data:
-        raise HTTPException(status_code=404, detail="Marca no encontrada")
-    brand_id = brand_res.data[0]['id']
-    res = supabase.table('global_products').select('*').eq('brand_id', brand_id).order('created_at', desc=True).execute()
-    return [GlobalProduct(**p) for p in res.data]
-
-
-@api_router.post("/catalog/products", response_model=GlobalProduct)
-async def create_global_product(data: GlobalProductCreate, business: Business = Depends(get_current_business)):
-    """Crea un nuevo producto en el catálogo maestro."""
-    row = data.model_dump()
-    row['id'] = str(uuid.uuid4())
-    row['created_at'] = datetime.now(timezone.utc).isoformat()
-    row['updated_at'] = datetime.now(timezone.utc).isoformat()
-    try:
-        res = supabase.table('global_products').insert(row).execute()
-        if not res.data:
-            raise HTTPException(status_code=500, detail="Error al crear producto")
-        return GlobalProduct(**res.data[0])
-    except Exception as e:
-        logger.error(f"Error creating global product: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@api_router.patch("/catalog/products/{product_id}", response_model=GlobalProduct)
-async def update_global_product(product_id: str, data: GlobalProductUpdate, business: Business = Depends(get_current_business)):
-    """Actualiza datos del catálogo maestro (nombre, descripción, precio_base, imagen)."""
-    update = {k: v for k, v in data.model_dump().items() if v is not None}
-    update['updated_at'] = datetime.now(timezone.utc).isoformat()
-    try:
-        res = supabase.table('global_products').update(update).eq('id', product_id).execute()
+        res = (
+            supabase.table('menu_items')
+            .update(serialize_doc(updates))
+            .match({"id": item_id, "negocio_id": business.id})
+            .execute()
+        )
         if not res.data:
             raise HTTPException(status_code=404, detail="Producto no encontrado")
-        return GlobalProduct(**res.data[0])
+        return res.data[0]
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error updating global product {product_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error updating menu item {item_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al actualizar producto: {e}")
 
 
-@api_router.delete("/catalog/products/{product_id}")
-async def delete_global_product(product_id: str, business: Business = Depends(get_current_business)):
-    """Elimina un producto del catálogo maestro (y en cascada sus sede_products)."""
+@api_router.delete("/menu-items/{slug}/{item_id}")
+async def delete_menu_item(
+    slug: str,
+    item_id: str,
+    business: Business = Depends(get_current_business),
+):
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
+
     try:
-        supabase.table('global_products').delete().eq('id', product_id).execute()
-        return {"message": "Producto eliminado del catálogo maestro"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# --- Sede Product Overrides ---
-@api_router.get("/catalog/sedes/{sede_slug}/products", response_model=List[SedeMenuItemResponse])
-async def get_sede_products(sede_slug: str, business: Business = Depends(get_current_business)):
-    """Lista todos los productos configurados para una sede (vista de administrador)."""
-    return await get_menu_items(sede_slug)
-
-
-@api_router.put("/catalog/sedes/{sede_slug}/products/{product_id}", response_model=SedeProduct)
-async def upsert_sede_product(sede_slug: str, product_id: str, data: SedeProductUpsert, business: Business = Depends(get_current_business)):
-    """
-    Crea o actualiza el override local de un producto global para una sede específica.
-    Si el par (sede_id, global_product_id) ya existe, lo actualiza.
-    Si no existe, lo crea (activando el producto en la sede).
-    """
-    negocio_res = supabase.table('negocios').select('id').eq('slug', sede_slug).execute()
-    if not negocio_res.data:
-        raise HTTPException(status_code=404, detail="Sede no encontrada")
-    sede_id = negocio_res.data[0]['id']
-
-    upsert_row = {
-        'sede_id': sede_id,
-        'global_product_id': product_id,
-        'activo': data.activo,
-        'disponible': data.disponible,
-        'precio_local': data.precio_local,
-        'config_adicional': data.config_adicional or {},
-        'updated_at': datetime.now(timezone.utc).isoformat(),
-    }
-    try:
-        res = supabase.table('sede_products').upsert(upsert_row, on_conflict='sede_id,global_product_id').execute()
+        res = (
+            supabase.table('menu_items')
+            .delete()
+            .match({"id": item_id, "negocio_id": business.id})
+            .execute()
+        )
         if not res.data:
-            raise HTTPException(status_code=500, detail="Error al configurar producto en sede")
-        return SedeProduct(**res.data[0])
+            raise HTTPException(status_code=404, detail="Producto no encontrado")
+        return {"message": "Producto eliminado"}
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error upserting sede_product for sede {sede_slug}, product {product_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error deleting menu item {item_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al eliminar producto: {e}")
 
 
-@api_router.delete("/catalog/sedes/{sede_slug}/products/{product_id}")
-async def remove_sede_product(sede_slug: str, product_id: str, business: Business = Depends(get_current_business)):
-    """Desvincula (elimina el override de) un producto de una sede. El producto sigue existiendo en el catálogo maestro."""
-    negocio_res = supabase.table('negocios').select('id').eq('slug', sede_slug).execute()
-    if not negocio_res.data:
-        raise HTTPException(status_code=404, detail="Sede no encontrada")
-    sede_id = negocio_res.data[0]['id']
+# ============ MENU INGREDIENTS (ingredientes y acompañantes) ============
+
+class MenuIngredientCreate(BaseModel):
+    name: str
+    category: str = "acompanante"
+    menu_categories: Optional[List[str]] = None
+    is_available: bool = True
+
+
+class MenuIngredientUpdate(BaseModel):
+    name: Optional[str] = None
+    category: Optional[str] = None
+    menu_categories: Optional[List[str]] = None
+    is_available: Optional[bool] = None
+    is_active: Optional[bool] = None
+
+
+class BulkAssignCategoryInput(BaseModel):
+    category: str
+    ingredient_id: str
+    action: str = "add"
+    is_required: bool = False
+
+
+def _insert_ingredient(row: Dict[str, Any]) -> Dict[str, Any]:
     try:
-        supabase.table('sede_products').delete().eq('sede_id', sede_id).eq('global_product_id', product_id).execute()
-        return {"message": "Producto desvinculado de la sede"}
+        res = supabase.table('ingredients').insert(row).execute()
+        return res.data[0] if res.data else row
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        if 'menu_categories' in str(e) and 'menu_categories' in row:
+            fallback = {k: v for k, v in row.items() if k != 'menu_categories'}
+            res = supabase.table('ingredients').insert(fallback).execute()
+            return res.data[0] if res.data else fallback
+        raise
+
+
+@api_router.get("/menu-ingredients")
+async def list_menu_ingredients():
+    try:
+        res = (
+            supabase.table('ingredients')
+            .select('*')
+            .eq('is_active', True)
+            .order('category')
+            .order('name')
+            .execute()
+        )
+        return res.data or []
+    except Exception as e:
+        message = str(e)
+        if 'PGRST205' in message or 'Could not find the table' in message:
+            logger.warning("La tabla 'ingredients' no existe todavía; aplica la migración 005.")
+            return []
+        logger.error(f"Error listing menu ingredients: {e}")
+        raise HTTPException(status_code=500, detail="Error al obtener ingredientes")
+
+
+@api_router.post("/menu-ingredients")
+async def create_menu_ingredient(
+    data: MenuIngredientCreate,
+    business: Business = Depends(get_current_business),
+):
+    name = (data.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="El nombre del ingrediente es obligatorio")
+
+    try:
+        existing = (
+            supabase.table('ingredients')
+            .select('*')
+            .ilike('name', name)
+            .limit(1)
+            .execute()
+        )
+        if existing.data:
+            return {"error": "Ya existe un ingrediente con ese nombre", "ingredient": existing.data[0]}
+
+        row = {
+            'id': str(uuid.uuid4()),
+            'name': name,
+            'category': data.category or 'acompanante',
+            'menu_categories': data.menu_categories or [],
+            'is_available': bool(data.is_available),
+            'is_active': True,
+            'created_at': datetime.now(timezone.utc).isoformat(),
+            'updated_at': datetime.now(timezone.utc).isoformat(),
+        }
+        return _insert_ingredient(row)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating menu ingredient: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al crear ingrediente: {e}")
+
+
+@api_router.put("/menu-ingredients/{ingredient_id}")
+async def update_menu_ingredient(
+    ingredient_id: str,
+    data: MenuIngredientUpdate,
+    business: Business = Depends(get_current_business),
+):
+    updates = data.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No hay cambios para aplicar")
+
+    if 'name' in updates and updates['name'] is not None:
+        updates['name'] = updates['name'].strip()
+        if not updates['name']:
+            raise HTTPException(status_code=400, detail="El nombre no puede estar vacío")
+    updates['updated_at'] = datetime.now(timezone.utc).isoformat()
+
+    try:
+        try:
+            res = supabase.table('ingredients').update(updates).eq('id', ingredient_id).execute()
+        except Exception as e:
+            if 'menu_categories' in str(e) and 'menu_categories' in updates:
+                fallback = {k: v for k, v in updates.items() if k != 'menu_categories'}
+                res = supabase.table('ingredients').update(fallback).eq('id', ingredient_id).execute()
+            else:
+                raise
+        if not res.data:
+            raise HTTPException(status_code=404, detail="Ingrediente no encontrado")
+        return res.data[0]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating menu ingredient {ingredient_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al actualizar ingrediente: {e}")
+
+
+@api_router.delete("/menu-ingredients/{ingredient_id}")
+async def delete_menu_ingredient(
+    ingredient_id: str,
+    business: Business = Depends(get_current_business),
+):
+    try:
+        supabase.table('ingredients').delete().eq('id', ingredient_id).execute()
+        return {"message": "Ingrediente eliminado"}
+    except Exception as e:
+        logger.error(f"Error deleting menu ingredient {ingredient_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al eliminar ingrediente: {e}")
+
+
+@api_router.post("/menu-ingredients/bulk-assign-category")
+async def bulk_assign_ingredient_category(
+    data: BulkAssignCategoryInput,
+    business: Business = Depends(get_current_business),
+):
+    """Asocia o quita un ingrediente de todos los platos de una categoría."""
+    try:
+        items_res = (
+            supabase.table('menu_items')
+            .select('id')
+            .eq('negocio_id', business.id)
+            .eq('categoria', data.category)
+            .execute()
+        )
+        item_ids = [row['id'] for row in (items_res.data or []) if row.get('id')]
+        if not item_ids:
+            return {"affected": 0}
+
+        if data.action == 'remove':
+            supabase.table('menu_item_ingredients').delete().eq(
+                'ingredient_id', data.ingredient_id
+            ).in_('menu_item_id', item_ids).execute()
+            return {"affected": len(item_ids)}
+
+        existing_res = (
+            supabase.table('menu_item_ingredients')
+            .select('menu_item_id')
+            .eq('ingredient_id', data.ingredient_id)
+            .in_('menu_item_id', item_ids)
+            .execute()
+        )
+        existing_ids = {row['menu_item_id'] for row in (existing_res.data or [])}
+        rows = [
+            {
+                'menu_item_id': item_id,
+                'ingredient_id': data.ingredient_id,
+                'is_required': bool(data.is_required),
+                'quantity': 1,
+                'unit': 'porcion',
+            }
+            for item_id in item_ids
+            if item_id not in existing_ids
+        ]
+        if rows:
+            supabase.table('menu_item_ingredients').insert(rows).execute()
+        return {"affected": len(rows)}
+    except Exception as e:
+        logger.error(f"Error bulk assigning ingredient: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al asociar ingrediente: {e}")
 
 
 # ─── INVENTORY ADMIN ENDPOINTS ────────────────────────────────────────────────
 
-@api_router.get("/catalog/sedes/{sede_slug}/inventory")
-async def get_sede_inventory(sede_slug: str, business: Business = Depends(get_current_business)):
-    """
-    Devuelve el inventario actual de ingredientes para una sede,
-    enriquecido con el nombre y unidad del ingrediente global.
-    """
-    negocio_res = supabase.table('negocios').select('id').eq('slug', sede_slug).execute()
-    if not negocio_res.data:
-        raise HTTPException(status_code=404, detail="Sede no encontrada")
-    sede_id = negocio_res.data[0]['id']
+def _map_inventory_row(row: dict) -> dict:
+    return {
+        'id': row.get('id'),
+        'sede_id': row.get('negocio_id'),
+        'global_ingredient_id': row.get('id'),
+        'nombre': row.get('nombre', 'Ingrediente'),
+        'unidad_medida': row.get('unidad') or 'unidades',
+        'stock_actual': float(row.get('cantidad') or 0),
+        'stock_minimo': float(row.get('stock_minimo') or 0),
+        'costo_unitario': 0.0,
+    }
 
+
+@api_router.get("/inventory")
+async def get_inventory(business: Business = Depends(get_current_business)):
+    """Inventario del negocio (tabla sede_inventory, negocio único)."""
     try:
-        inv_res = supabase.table('sede_inventory').select(
-            'id, sede_id, stock_actual, stock_minimo, costo_unitario, '
-            'global_ingredients(id, nombre, unidad_medida)'
-        ).eq('sede_id', sede_id).execute()
+        inv_res = (
+            supabase.table('sede_inventory')
+            .select('*')
+            .eq('negocio_id', business.id)
+            .order('nombre')
+            .execute()
+        )
     except Exception as e:
-        logger.error(f"Error fetching inventory for sede {sede_slug}: {e}")
+        message = str(e)
+        if 'PGRST205' in message or 'Could not find the table' in message:
+            logger.warning("La tabla 'sede_inventory' no existe todavía; inventario vacío.")
+            return []
+        logger.error(f"Error fetching inventory for business {business.id}: {e}")
         raise HTTPException(status_code=500, detail="Error al obtener inventario")
 
-    result = []
-    for row in inv_res.data:
-        gi = row.get('global_ingredients') or {}
-        result.append({
-            'id': row['id'],
-            'sede_id': row['sede_id'],
-            'global_ingredient_id': gi.get('id'),
-            'nombre': gi.get('nombre', 'Ingrediente desconocido'),
-            'unidad_medida': gi.get('unidad_medida', 'unidades'),
-            'stock_actual': float(row.get('stock_actual', 0)),
-            'stock_minimo': float(row.get('stock_minimo', 0)),
-            'costo_unitario': float(row.get('costo_unitario', 0)),
-        })
-    return result
+    return [_map_inventory_row(row) for row in (inv_res.data or [])]
 
 
 class InventoryTransactionCreate(BaseModel):
-    sede_id: str
-    global_ingredient_id: str
+    global_ingredient_id: Optional[str] = None
+    inventory_id: Optional[str] = None
     tipo: str  # 'entrada' | 'ajuste' | 'merma'
     cantidad: float
     notas: Optional[str] = None
 
 
-@api_router.post("/catalog/sedes/inventory/transaction")
+@api_router.post("/inventory/transaction")
 async def register_inventory_transaction(
     data: InventoryTransactionCreate,
     business: Business = Depends(get_current_business)
 ):
-    """
-    Registra un movimiento manual de inventario (entrada, ajuste, merma)
-    y actualiza el stock en sede_inventory.
-    """
+    """Registra un movimiento y actualiza la cantidad del inventario."""
+    inventory_id = data.inventory_id or data.global_ingredient_id
+    if not inventory_id:
+        raise HTTPException(status_code=400, detail="Falta el ingrediente del inventario")
+
     try:
-        # 1. Record the transaction
-        tx_row = {
-            'id': str(uuid.uuid4()),
-            'sede_id': data.sede_id,
-            'global_ingredient_id': data.global_ingredient_id,
-            'tipo': data.tipo,
-            'cantidad': data.cantidad,
-            'notas': data.notas,
-            'created_at': datetime.now(timezone.utc).isoformat(),
-        }
-        supabase.table('inventory_transactions').insert(tx_row).execute()
+        existing = (
+            supabase.table('sede_inventory')
+            .select('id, cantidad')
+            .eq('id', inventory_id)
+            .eq('negocio_id', business.id)
+            .execute()
+        )
+        if not existing.data:
+            raise HTTPException(status_code=404, detail="Ingrediente no encontrado")
 
-        # 2. Update or insert the stock in sede_inventory
-        existing = supabase.table('sede_inventory').select('id, stock_actual').eq(
-            'sede_id', data.sede_id).eq('global_ingredient_id', data.global_ingredient_id).execute()
+        new_stock = float(existing.data[0].get('cantidad') or 0) + float(data.cantidad)
+        supabase.table('sede_inventory').update({
+            'cantidad': new_stock,
+        }).eq('id', inventory_id).eq('negocio_id', business.id).execute()
 
-        if existing.data:
-            new_stock = float(existing.data[0]['stock_actual']) + data.cantidad
-            supabase.table('sede_inventory').update({
-                'stock_actual': new_stock,
-                'updated_at': datetime.now(timezone.utc).isoformat()
-            }).eq('id', existing.data[0]['id']).execute()
-        else:
-            supabase.table('sede_inventory').insert({
+        try:
+            supabase.table('inventory_transactions').insert({
                 'id': str(uuid.uuid4()),
-                'sede_id': data.sede_id,
-                'global_ingredient_id': data.global_ingredient_id,
-                'stock_actual': data.cantidad,
-                'stock_minimo': 0,
-                'costo_unitario': 0,
+                'negocio_id': business.id,
+                'inventory_id': inventory_id,
+                'tipo': data.tipo,
+                'cantidad': float(data.cantidad),
+                'motivo': data.notas,
                 'created_at': datetime.now(timezone.utc).isoformat(),
-                'updated_at': datetime.now(timezone.utc).isoformat(),
             }).execute()
+        except Exception as tx_err:
+            logger.warning(f"No se pudo registrar la transacción de inventario: {tx_err}")
 
-        return {"message": "Movimiento registrado correctamente", "cantidad": data.cantidad, "tipo": data.tipo}
-
+        return {
+            "message": "Movimiento registrado correctamente",
+            "cantidad": data.cantidad,
+            "tipo": data.tipo,
+            "stock_actual": new_stock,
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error registering inventory transaction: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Error al registrar movimiento de inventario")
 
 
 class SedeIngredientCreateInput(BaseModel):
@@ -1880,177 +2109,110 @@ class SedeIngredientUpdateInput(BaseModel):
     costo_unitario: Optional[float] = None
 
 
-@api_router.post("/catalog/sedes/{sede_slug}/inventory")
-async def create_sede_ingredient(
-    sede_slug: str,
+@api_router.post("/inventory")
+async def create_ingredient(
     data: SedeIngredientCreateInput,
     business: Business = Depends(get_current_business)
 ):
-    """
-    Crea un nuevo ingrediente en global_ingredients (o reutiliza si ya existe)
-    y registra su stock inicial en sede_inventory para la sede.
-    """
-    nombre_limpio = data.nombre.strip()
+    """Crea un ingrediente en el inventario del negocio."""
+    nombre_limpio = (data.nombre or "").strip()
     if not nombre_limpio:
         raise HTTPException(status_code=400, detail="El nombre del ingrediente es obligatorio")
 
-    negocio_res = supabase.table('negocios').select('id, brand_id').eq('slug', sede_slug).execute()
-    if not negocio_res.data:
-        raise HTTPException(status_code=404, detail="Sede no encontrada")
-    sede_id = negocio_res.data[0]['id']
-    brand_id = negocio_res.data[0].get('brand_id')
-
-    if not brand_id:
-        try:
-            brand_res = supabase.table('brands').select('id').limit(1).execute()
-            if brand_res.data:
-                brand_id = brand_res.data[0]['id']
-        except Exception:
-            pass
-    if not brand_id:
-        brand_id = sede_id
-
-    now_iso = datetime.now(timezone.utc).isoformat()
-
     try:
-        # 1. Reuse or create global ingredient
-        gi_res = supabase.table('global_ingredients').select('id, nombre, unidad_medida').eq(
-            'brand_id', brand_id).ilike('nombre', nombre_limpio).limit(1).execute()
+        existing = (
+            supabase.table('sede_inventory')
+            .select('*')
+            .eq('negocio_id', business.id)
+            .ilike('nombre', nombre_limpio)
+            .limit(1)
+            .execute()
+        )
+        if existing.data:
+            return _map_inventory_row(existing.data[0])
 
-        if gi_res.data:
-            gi_id = gi_res.data[0]['id']
-            supabase.table('global_ingredients').update({
-                'unidad_medida': data.unidad_medida,
-                'updated_at': now_iso,
-            }).eq('id', gi_id).execute()
-        else:
-            gi_id = str(uuid.uuid4())
-            supabase.table('global_ingredients').insert({
-                'id': gi_id,
-                'brand_id': brand_id,
-                'nombre': nombre_limpio,
-                'unidad_medida': data.unidad_medida,
-                'created_at': now_iso,
-                'updated_at': now_iso,
-            }).execute()
+        inv_id = str(uuid.uuid4())
+        row = {
+            'id': inv_id,
+            'negocio_id': business.id,
+            'nombre': nombre_limpio,
+            'cantidad': float(data.stock_actual),
+            'unidad': data.unidad_medida or 'unidades',
+            'stock_minimo': float(data.stock_minimo),
+            'created_at': datetime.now(timezone.utc).isoformat(),
+        }
+        supabase.table('sede_inventory').insert(row).execute()
 
-        # 2. Check if already in sede_inventory
-        existing_inv = supabase.table('sede_inventory').select('id').eq(
-            'sede_id', sede_id).eq('global_ingredient_id', gi_id).execute()
-
-        if existing_inv.data:
-            inv_id = existing_inv.data[0]['id']
-            supabase.table('sede_inventory').update({
-                'stock_actual': float(data.stock_actual),
-                'stock_minimo': float(data.stock_minimo),
-                'costo_unitario': float(data.costo_unitario),
-                'updated_at': now_iso,
-            }).eq('id', inv_id).execute()
-        else:
-            inv_id = str(uuid.uuid4())
-            supabase.table('sede_inventory').insert({
-                'id': inv_id,
-                'sede_id': sede_id,
-                'global_ingredient_id': gi_id,
-                'stock_actual': float(data.stock_actual),
-                'stock_minimo': float(data.stock_minimo),
-                'costo_unitario': float(data.costo_unitario),
-                'created_at': now_iso,
-                'updated_at': now_iso,
-            }).execute()
-
-        # 3. Record initial stock entry transaction if stock > 0
         if float(data.stock_actual) > 0:
             try:
                 supabase.table('inventory_transactions').insert({
                     'id': str(uuid.uuid4()),
-                    'sede_id': sede_id,
-                    'global_ingredient_id': gi_id,
+                    'negocio_id': business.id,
+                    'inventory_id': inv_id,
                     'tipo': 'entrada',
                     'cantidad': float(data.stock_actual),
-                    'notas': 'Stock inicial',
-                    'created_at': now_iso,
+                    'motivo': 'Stock inicial',
+                    'created_at': datetime.now(timezone.utc).isoformat(),
                 }).execute()
             except Exception as tx_err:
-                logger.warning(f"Could not log initial stock transaction: {tx_err}")
+                logger.warning(f"No se pudo registrar el stock inicial: {tx_err}")
 
-        return {
-            'id': inv_id,
-            'sede_id': sede_id,
-            'global_ingredient_id': gi_id,
-            'nombre': nombre_limpio,
-            'unidad_medida': data.unidad_medida,
-            'stock_actual': float(data.stock_actual),
-            'stock_minimo': float(data.stock_minimo),
-            'costo_unitario': float(data.costo_unitario),
-        }
+        return _map_inventory_row(row)
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error creating ingredient for sede {sede_slug}: {e}")
-        raise HTTPException(status_code=500, detail=f"Error al crear ingrediente: {str(e)}")
+        logger.error(f"Error creating ingredient for business {business.id}: {e}")
+        raise HTTPException(status_code=500, detail="Error al crear ingrediente")
 
 
-@api_router.put("/catalog/sedes/{sede_slug}/inventory/{inventory_id}")
-async def update_sede_ingredient(
-    sede_slug: str,
+@api_router.put("/inventory/{inventory_id}")
+async def update_ingredient(
     inventory_id: str,
     data: SedeIngredientUpdateInput,
     business: Business = Depends(get_current_business)
 ):
-    """Actualiza datos de un ingrediente (nombre, unidad, stock mínimo, costo unitario)."""
-    negocio_res = supabase.table('negocios').select('id').eq('slug', sede_slug).execute()
-    if not negocio_res.data:
-        raise HTTPException(status_code=404, detail="Sede no encontrada")
-    sede_id = negocio_res.data[0]['id']
+    """Actualiza nombre, unidad o stock mínimo de un ingrediente."""
+    updates = {}
+    if data.nombre is not None and data.nombre.strip():
+        updates['nombre'] = data.nombre.strip()
+    if data.unidad_medida is not None and data.unidad_medida.strip():
+        updates['unidad'] = data.unidad_medida.strip()
+    if data.stock_minimo is not None:
+        updates['stock_minimo'] = float(data.stock_minimo)
 
-    inv_res = supabase.table('sede_inventory').select('*').eq('id', inventory_id).eq('sede_id', sede_id).execute()
-    if not inv_res.data:
-        raise HTTPException(status_code=404, detail="Ingrediente no encontrado en esta sede")
-
-    inv_row = inv_res.data[0]
-    now_iso = datetime.now(timezone.utc).isoformat()
+    if not updates:
+        return {"message": "Sin cambios para aplicar"}
 
     try:
-        inv_updates = {'updated_at': now_iso}
-        if data.stock_minimo is not None:
-            inv_updates['stock_minimo'] = float(data.stock_minimo)
-        if data.costo_unitario is not None:
-            inv_updates['costo_unitario'] = float(data.costo_unitario)
-        supabase.table('sede_inventory').update(inv_updates).eq('id', inventory_id).execute()
-
-        gi_updates = {'updated_at': now_iso}
-        if data.nombre is not None and data.nombre.strip():
-            gi_updates['nombre'] = data.nombre.strip()
-        if data.unidad_medida is not None and data.unidad_medida.strip():
-            gi_updates['unidad_medida'] = data.unidad_medida.strip()
-        if len(gi_updates) > 1:
-            supabase.table('global_ingredients').update(gi_updates).eq('id', inv_row['global_ingredient_id']).execute()
-
-        return {"message": "Ingrediente actualizado correctamente"}
+        res = (
+            supabase.table('sede_inventory')
+            .update(updates)
+            .eq('id', inventory_id)
+            .eq('negocio_id', business.id)
+            .execute()
+        )
+        if not res.data:
+            raise HTTPException(status_code=404, detail="Ingrediente no encontrado")
+        return _map_inventory_row(res.data[0])
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error updating ingredient {inventory_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Error al actualizar ingrediente: {str(e)}")
+        raise HTTPException(status_code=500, detail="Error al actualizar ingrediente")
 
 
-@api_router.delete("/catalog/sedes/{sede_slug}/inventory/{inventory_id}")
-async def delete_sede_ingredient(
-    sede_slug: str,
+@api_router.delete("/inventory/{inventory_id}")
+async def delete_ingredient(
     inventory_id: str,
     business: Business = Depends(get_current_business)
 ):
-    """Elimina un ingrediente del inventario de la sede."""
-    negocio_res = supabase.table('negocios').select('id').eq('slug', sede_slug).execute()
-    if not negocio_res.data:
-        raise HTTPException(status_code=404, detail="Sede no encontrada")
-    sede_id = negocio_res.data[0]['id']
-
+    """Elimina un ingrediente del inventario del negocio."""
     try:
-        supabase.table('sede_inventory').delete().eq('id', inventory_id).eq('sede_id', sede_id).execute()
+        supabase.table('sede_inventory').delete().eq('id', inventory_id).eq('negocio_id', business.id).execute()
         return {"message": "Ingrediente eliminado correctamente"}
     except Exception as e:
         logger.error(f"Error deleting ingredient {inventory_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Error al eliminar ingrediente: {str(e)}")
+        raise HTTPException(status_code=500, detail="Error al eliminar ingrediente")
 
 
 # --- Options ---
@@ -2122,11 +2284,14 @@ async def get_categories(slug: str):
         logger.warning(f"Error fetching categories from table: {e}")
         pass # Table might not exist yet
 
-    # Fallback: distinct from products
-    response = supabase.table('productos').select('categoria').eq('negocio_id', business_id).execute()
-    categories = sorted(list(set(p['categoria'] for p in response.data if p.get('categoria'))))
-    # Return as objects for consistency
-    return [{"nombre": c, "icono": None} for c in categories]
+    # Fallback: distintas categorías reales del menú
+    try:
+        response = supabase.table('menu_items').select('categoria').eq('negocio_id', business_id).execute()
+        categories = sorted(list(set(p['categoria'] for p in (response.data or []) if p.get('categoria'))))
+        return [{"nombre": c, "icono": None} for c in categories]
+    except Exception as e:
+        logger.warning(f"No se pudieron obtener categorías del menú: {e}")
+        return []
 
 @api_router.post("/categories/{slug}")
 async def create_category(slug: str, data: Dict[str, str], business: Business = Depends(get_current_business)):
@@ -2176,7 +2341,7 @@ async def delete_category(slug: str, nombre: str, business: Business = Depends(g
         
     try:
         supabase.table('categorias').delete().match({"negocio_id": business.id, "nombre": nombre}).execute()
-    except:
+    except Exception:
         pass
     return {"message": "Categoría eliminada"}
 
@@ -2194,16 +2359,17 @@ async def get_tags(slug: str):
         res_tags = supabase.table('etiquetas').select('nombre').eq('negocio_id', business_id).execute()
         if res_tags.data:
             return [t['nombre'] for t in res_tags.data]
-    except:
+    except Exception:
         pass
 
     # Fallback
     # Safe get: select all columns and use .get() to avoid crash if column is missing
     try:
-        response = supabase.table('menu_items').select('name, etiqueta').eq('negocio_id', business_id).execute()
-        tags = sorted(list(set(p['etiqueta'] for p in response.data if p.get('etiqueta'))))
+        response = supabase.table('menu_items').select('etiqueta').eq('negocio_id', business_id).execute()
+        tags = sorted(list(set(p['etiqueta'] for p in (response.data or []) if p.get('etiqueta'))))
         return tags
-    except:
+    except Exception as e:
+        logger.warning(f"No se pudieron obtener etiquetas del menú: {e}")
         return []
 
 @api_router.post("/tags/{slug}")
@@ -2233,7 +2399,7 @@ async def delete_tag(slug: str, nombre: str, business: Business = Depends(get_cu
         
     try:
         supabase.table('etiquetas').delete().match({"negocio_id": business.id, "nombre": nombre}).execute()
-    except:
+    except Exception:
         pass
     return {"message": "Etiqueta eliminada"}
 
@@ -2438,66 +2604,35 @@ async def get_orders(
 @api_router.get("/orders/{slug}/active", response_model=List[Order])
 async def get_active_orders(slug: str, kitchen_type: Optional[str] = None):
     """
-    Returns active kitchen orders for a slug.
-    - If the slug belongs to a Super Admin (parent_id IS NULL), fetches orders from
-      ALL child sedes plus the parent itself so the unified kitchen view works.
-    - If the slug belongs to a branch admin (parent_id IS NOT NULL), fetches only
-      that branch's orders.
-    - Optional query param `kitchen_type`:
-        - "delivery" → only delivery orders
-        - "salon"    → only mesa/takeaway orders
-        - None       → all orders (default)
+    Devuelve los pedidos activos del negocio para la pantalla de cocina.
+
+    `kitchen_type`:
+        - "delivery" → sólo domicilios
+        - "salon"    → sólo mesa/para llevar
+        - None       → todos
     """
-    # Resolve the negocio
-    response = supabase.table('negocios').select('id, parent_id').eq('slug', slug).execute()
+    response = supabase.table('negocios').select('id').eq('slug', slug).execute()
     if not response.data:
         raise HTTPException(status_code=404, detail="Negocio no encontrado")
 
-    negocio = response.data[0]
-    business_id = negocio['id']
-    parent_id = negocio.get('parent_id')
+    business_id = response.data[0]['id']
 
-    if parent_id:
-        # Branch admin — only their own orders
-        negocio_ids = [business_id]
-    else:
-        # Super admin — their own orders + all child branches
-        children_res = supabase.table('negocios').select('id').eq('parent_id', business_id).execute()
-        child_ids = [c['id'] for c in (children_res.data or [])]
-        negocio_ids = [business_id] + child_ids
-
-    if len(negocio_ids) == 1:
-        query = supabase.table('pedidos').select('*').eq('negocio_id', negocio_ids[0])
-    else:
-        query = supabase.table('pedidos').select('*').in_('negocio_id', negocio_ids)
-
-    query = query.in_('estado', ["pendiente", "aceptado", "preparando", "listo"]).order('created_at')
-    orders_res = query.execute()
-
-    # Enrich each order with the sede name for the unified kitchen UI
-    sede_map = {}
-    if len(negocio_ids) > 1:
-        all_negocios = supabase.table('negocios').select('id, nombre, slug').in_('id', negocio_ids).execute()
-        sede_map = {n['id']: {'nombre': n['nombre'], 'slug': n['slug']} for n in (all_negocios.data or [])}
+    orders_res = (
+        supabase.table('pedidos')
+        .select('*')
+        .eq('negocio_id', business_id)
+        .in_('estado', ["pendiente", "aceptado", "preparando", "listo"])
+        .order('created_at')
+        .execute()
+    )
 
     result = []
     for o in (orders_res.data or []):
-        # Apply kitchen_type filter
         if kitchen_type == 'delivery' and o.get('tipo') not in ['delivery']:
             continue
         if kitchen_type == 'salon' and o.get('tipo') not in ['mesa', 'takeaway']:
             continue
-
-        order = Order(**o)
-        # Attach sede info as extra metadata if available (used by kitchen UI)
-        if sede_map:
-            sede_info = sede_map.get(o.get('negocio_id'), {})
-            order_dict = order.model_dump()
-            order_dict['sede_nombre'] = sede_info.get('nombre', '')
-            order_dict['sede_slug'] = sede_info.get('slug', slug)
-            result.append(Order(**order_dict))
-        else:
-            result.append(order)
+        result.append(Order(**o))
 
     return result
 
@@ -2554,7 +2689,7 @@ async def create_order(slug: str, data: OrderCreate, background_tasks: Backgroun
 
         logger.info(f"Inserting into DB: {order_dict.get('id')} with seq: {order_dict['numero_secuencial']}")
         
-        # Proyecto de un solo negocio: siempre registrar pedido real (sin modo demo)
+        # Proyecto de un solo negocio: registrar siempre el pedido real
         try:
             supabase.table('pedidos').insert(order_dict).execute()
         except Exception as ins_err:
@@ -2637,20 +2772,17 @@ async def create_order(slug: str, data: OrderCreate, background_tasks: Backgroun
         wa_count = business_data.get('wa_messages_count', 0)
         whatsapp_usados = business_data.get('whatsapp_usados', 0)
         
-        if True:
-            # Always increment whatsapp_usados (used for dashboard counter)
-            supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + credits_to_deduct}).eq("id", business_id).execute()
-            
-            if wa_credits >= credits_to_deduct:
-                supabase.table('negocios').update({"wa_credits": wa_credits - credits_to_deduct}).eq("id", business_id).execute()
-            else:
-                supabase.table('negocios').update({"wa_messages_count": wa_count + credits_to_deduct}).eq("id", business_id).execute()
-
-            # Send WhatsApp notifications (Client + Business)
-            background_tasks.add_task(send_order_wa_background, business_name, order, business_phone, twilio_config, slug)
+        if wa_credits >= credits_to_deduct:
+            supabase.table('negocios').update({"wa_credits": wa_credits - credits_to_deduct}).eq("id", business_id).execute()
         else:
-            logger.info(f"DEMO ORDER: Skipping credits deduction and WhatsApp notifications.")
-        
+            supabase.table('negocios').update({"wa_messages_count": wa_count + credits_to_deduct}).eq("id", business_id).execute()
+
+        # Always increment whatsapp_usados (used for dashboard counter)
+        supabase.table('negocios').update({"whatsapp_usados": whatsapp_usados + credits_to_deduct}).eq("id", business_id).execute()
+
+        # Send WhatsApp notifications (Client + Business)
+        background_tasks.add_task(send_order_wa_background, business_name, order, business_phone, twilio_config, slug)
+
         return order
     except Exception as e:
         logger.error(f"ERROR in create_order: {str(e)}")
@@ -2858,7 +2990,7 @@ def send_order_wa_background(business_name: str, order: Order, business_phone: s
         "costo_envio":        f"${costo_envio:,.0f}",                  # {{16}}
         "total":              f"${order.total:,.0f}",                  # {{17}}
         "fecha":              fecha,                                    # {{18}}
-        "link_seguimiento":   f"https://menuia.co/{slug}/mis-pedidos"  # {{19}}
+        "link_seguimiento":   f"{frontend_base_url()}/{slug}/mis-pedidos"  # {{19}}
     }
 
     # 1. Send to Client (using approved template)
@@ -3441,7 +3573,9 @@ async def save_wheel_config(slug: str, data: Dict[str, Any], business: Business 
     return merged
 
 @api_router.get("/loyalty/{slug}/wheel/history")
-async def get_wheel_history(slug: str):
+async def get_wheel_history(slug: str, business: Business = Depends(get_current_business)):
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
     return _WHEEL_HISTORY_STORE.get(slug, [])
 
 @api_router.get("/loyalty/{slug}/wheel/status")
@@ -3530,7 +3664,7 @@ async def spin_wheel(slug: str, data: Dict[str, Any]):
                 break
 
     prefix_map = {"producto": "PREMIO", "descuento": f"DTO{chosen_seg.get('valor', 10)}", "multiplicador": "DOBLEPTS", "upgrade": "UPGRADE"}
-    coupon = None if chosen_seg.get("tipo") == "puntos" else f"FM-{prefix_map.get(chosen_seg.get('tipo'), 'FOGON')}-{_rand.randint(1000, 9999)}"
+    coupon = None if chosen_seg.get("tipo") == "puntos" else f"VC-{prefix_map.get(chosen_seg.get('tipo'), 'VECO')}-{_rand.randint(1000, 9999)}"
     expires_at = (datetime.now(timezone.utc) + timedelta(hours=int(cfg.get("vigencia_horas", 48)))).isoformat()
 
     record = {
@@ -3732,7 +3866,7 @@ async def create_loyalty_customer(slug: str, data: CustomerCreate, business: Bus
             cantidad_pedidos=0
         )
     except Exception as e:
-        print(f"Error creating customer: {e}")
+        logger.error(f"Error creating customer: {e}")
         # If column does not exist, it will fail here. We might need to handle it or let it fail so we know.
         raise HTTPException(status_code=500, detail=f"Error interno: {str(e)}")
 
@@ -3813,7 +3947,7 @@ async def award_points_manual(slug: str, data: AwardPointsRequest, business: Bus
             "puntos_actuales": updated_customer['puntos_actuales']
         }
     except Exception as e:
-        print(f"Error awarding points: {str(e)}")
+        logger.error(f"Error awarding points: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error interno: {str(e)}")
 
 
@@ -3897,8 +4031,10 @@ async def redeem_points(slug: str, data: RedeemPointsRequest):
 
 
 @api_router.get("/loyalty/{slug}/transactions/{telefono}")
-async def get_points_transactions(slug: str, telefono: str, limit: int = 20):
+async def get_points_transactions(slug: str, telefono: str, limit: int = 20, business: Business = Depends(get_current_business)):
     """Get customer points transaction history"""
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
     response = supabase.table('negocios').select('id').eq('slug', slug).execute()
     if not response.data:
         raise HTTPException(status_code=404, detail="Negocio no encontrado")
@@ -3920,8 +4056,10 @@ async def get_points_transactions(slug: str, telefono: str, limit: int = 20):
 
 
 @api_router.get("/loyalty/{slug}/recent-transactions")
-async def get_recent_transactions(slug: str, limit: int = 10, start_date: str = None, end_date: str = None):
+async def get_recent_transactions(slug: str, limit: int = 10, start_date: str = None, end_date: str = None, business: Business = Depends(get_current_business)):
     """Get recent points transactions for the business, optionally filtered by date"""
+    if business.slug != slug:
+        raise HTTPException(status_code=403, detail="No autorizado")
     response = supabase.table('negocios').select('id').eq('slug', slug).execute()
     if not response.data:
         raise HTTPException(status_code=404, detail="Negocio no encontrado")
@@ -4272,7 +4410,7 @@ async def verify_whatsapp_webhook(hub_mode: str = Query(None, alias="hub.mode"),
                                    hub_verify_token: str = Query(None, alias="hub.verify_token"),
                                    hub_challenge: str = Query(None, alias="hub.challenge")):
     """Verify webhook for WhatsApp Cloud API"""
-    verify_token = os.environ.get('WHATSAPP_VERIFY_TOKEN', 'menu.ia-webhook-token')
+    verify_token = os.environ.get('WHATSAPP_VERIFY_TOKEN', 'vecos-webhook-token')
     
     if hub_mode == "subscribe" and hub_verify_token == verify_token:
         return int(hub_challenge)
@@ -4287,13 +4425,13 @@ async def handle_whatsapp_webhook(request: Request):
         # Twilio sends form-encoded data
         form_data = await request.form()
         data_dict = dict(form_data)
-        print(f"--- WHATSAPP WEBHOOK RECEIVED --- Data: {data_dict}")
         sender_phone = data_dict.get('From', '').replace('whatsapp:', '')
         message_body = data_dict.get('Body', '')
         lat = data_dict.get('Latitude')
         lng = data_dict.get('Longitude')
-        
-        print(f"DEBUG: Message from {sender_phone}: {message_body} (GPS: {lat}, {lng})")
+
+        logger.info(f"WhatsApp webhook recibido de {sender_phone}")
+        logger.debug(f"Mensaje de {sender_phone} (GPS: {lat}, {lng})")
         
         if not sender_phone:
             return {"status": "ignored", "reason": "missing_phone"}
@@ -4311,6 +4449,22 @@ async def handle_whatsapp_webhook(request: Request):
 
         negocio_id = business_data['id']
         wa_count = business_data.get('wa_messages_count', 0)
+
+        # Verify Twilio signature before doing any paid work (OpenAI + messages).
+        twilio_auth_token = (
+            business_data.get('twilio_token')
+            or os.environ.get("TWILIO_AUTH_TOKEN")
+            or ""
+        ).strip()
+        if twilio_auth_token:
+            if not validate_twilio_signature(request, data_dict, twilio_auth_token):
+                logger.warning("Webhook WhatsApp rechazado: firma de Twilio inválida")
+                raise HTTPException(status_code=403, detail="Firma de Twilio inválida")
+        else:
+            logger.warning(
+                "TWILIO_AUTH_TOKEN no configurado: el webhook de WhatsApp no puede "
+                "validar la firma del remitente."
+            )
 
         # 2. Procesar con el agente de WhatsApp (OpenAI)
         response_text = await process_whatsapp_message(message_body, sender_phone, negocio_id)
@@ -4335,10 +4489,12 @@ async def handle_whatsapp_webhook(request: Request):
 
         return {"status": "processed", "response": response_text}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error handling webhook: {e}")
         logger.error(traceback.format_exc())
-        return {"status": "error", "detail": f"{str(e)} - {traceback.format_exc()}"}
+        return {"status": "error", "detail": "Error interno del webhook"}
 
 
 class WhatsAppBridgeMessage(BaseModel):
@@ -4349,12 +4505,13 @@ class WhatsAppBridgeMessage(BaseModel):
 
 
 @api_router.post("/whatsapp/bridge")
-async def whatsapp_local_bridge(payload: WhatsAppBridgeMessage):
+async def whatsapp_local_bridge(payload: WhatsAppBridgeMessage, request: Request):
     """
     Endpoint para el puente local de WhatsApp (Baileys / QR, sin Meta API ni Twilio).
     Procesa el mensaje real con el agente de WhatsApp (OpenAI) y devuelve la respuesta
     para enviarla de vuelta al chat real del usuario.
     """
+    require_bridge_token(request)
     try:
         sender_phone = "".join(ch for ch in str(payload.from_phone) if ch.isdigit())
         if not sender_phone:
@@ -4446,7 +4603,7 @@ async def get_ai_insights(negocio_id: str, business: Business = Depends(get_curr
         pedidos_dia = supabase.table('pedidos').select('*').match({"negocio_id": negocio_id}).gte('created_at', yesterday.isoformat()).execute()
         pedidos_semana = supabase.table('pedidos').select('total, created_at').match({"negocio_id": negocio_id}).gte('created_at', week_ago.isoformat()).execute()
         mesas = supabase.table('mesas').select('*').eq('negocio_id', negocio_id).execute()
-        productos_top = supabase.table('menu_items').select('name, base_price, category').eq('negocio_id', negocio_id).limit(15).execute()
+        productos_top = supabase.table('menu_items').select('nombre, precio, categoria').eq('negocio_id', negocio_id).limit(15).execute()
         empleados = supabase.table('empleados').select('nombre, rol').eq('negocio_id', negocio_id).execute()
         loyalty_ctx = _get_loyalty_insights_context(negocio_id, business.slug)
 
@@ -4669,7 +4826,7 @@ async def _generate_openai_vecos_image(nombre: str, descripcion: str = "") -> Di
             return {"url": None, "error": "No se pudo obtener la imagen generada por OpenAI"}
 
         unique_name = f"ai-{uuid.uuid4()}.png"
-        storage_path = f"demo/{unique_name}"
+        storage_path = f"generated/{unique_name}"
 
         try:
             supabase.storage.from_('menupro').upload(
@@ -4813,9 +4970,7 @@ async def generate_product_image_endpoint(req: ProductImageRequest, business: Bu
     except Exception as e:
         tb = traceback.format_exc()
         logger.error(f"Error generating AI image: {tb}")
-        with open("debug_ai_error.txt", "w") as f:
-            f.write(tb)
-        raise HTTPException(status_code=500, detail=f"Error en la generación de imagen: {str(e)}")
+        raise HTTPException(status_code=500, detail="Error en la generación de imagen")
 
 GENERATED_IMAGES_DIR = Path(__file__).parent / "generated_images"
 GENERATED_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
@@ -4831,30 +4986,6 @@ async def serve_generated_image(filename: str):
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
     return FileResponse(str(file_path), media_type="image/png")
-
-@api_router.post("/ai/demo-generate-product-image")
-async def demo_generate_product_image_endpoint(req: ProductImageRequest):
-    provider = (req.provider or "both").lower()
-    nombre = req.nombre
-    descripcion = req.descripcion or ""
-    page = req.pexels_page or 1
-
-    if provider == "openai":
-        openai_res = await _generate_openai_vecos_image(nombre, descripcion)
-        return {"openai": openai_res, "pexels": None, "url": openai_res.get("url")}
-    elif provider == "pexels":
-        pexels_res = await _search_pexels_food_image(nombre, descripcion, page=page)
-        return {"openai": None, "pexels": pexels_res, "url": pexels_res.get("url")}
-    else:
-        openai_res, pexels_res = await asyncio.gather(
-            _generate_openai_vecos_image(nombre, descripcion),
-            _search_pexels_food_image(nombre, descripcion, page=page),
-        )
-        return {
-            "openai": openai_res,
-            "pexels": pexels_res,
-            "url": openai_res.get("url") or pexels_res.get("url"),
-        }
 
 class ProductDescriptionRequest(BaseModel):
     nombre: str
@@ -4886,21 +5017,6 @@ def _build_product_description_prompt(nombre: str, categoria: str = "") -> str:
 
         Nombre del plato: {nombre}{cat_hint}
         """
-
-@api_router.post("/ai/demo-generate-product-description")
-async def demo_generate_product_description_endpoint(req: ProductDescriptionRequest):
-    try:
-        prompt = _build_product_description_prompt(req.nombre, req.categoria or "")
-        description, _ = ai_engine.complete_text(
-            system="Eres un chef y redactor gastronómico experto. Responde únicamente con la descripción en español, sin repetir el nombre del plato ni usar comillas.",
-            user=prompt,
-            provider=ai_engine.PROVIDER_DEEPSEEK,
-        )
-        cleaned = (description or "").strip().strip('"').strip("'")
-        return {"description": cleaned}
-    except Exception as e:
-        logger.warning(f"Demo AI description fallback triggered: {e}")
-        raise HTTPException(status_code=503, detail="Motor IA no disponible")
 
 @api_router.post("/ai/generate-product-description")
 async def generate_product_description_endpoint(req: ProductDescriptionRequest, business: Business = Depends(get_current_business)):
@@ -5075,13 +5191,13 @@ async def analyze_nutrition(request: NutritionRequest, business: Business = Depe
         logger.error(f"Error en análisis nutricional IA: {e}")
         return {"kcal": 0, "proteina": "0g", "carbohidratos": "0g", "grasa": "0g"}
 
-# --- LANDING PAGE CHAT AGENT (FOGÓN & MESA - DEEPSEEK) ---
+# --- LANDING PAGE CHAT AGENT (VECO'S - DEEPSEEK) ---
 
-LANDING_FOGON_PROMPT = """
-Eres el Asistente Experto y Anfitrión de Fogón & Mesa — Cocina de Almuerzos Artesanales y Parrilla en Colombia.
+LANDING_VECO_PROMPT = """
+Eres el Asistente Experto y Anfitrión de Veco's — Cocina de Almuerzos Artesanales y Parrilla en Colombia.
 Tu objetivo es atender a los comensales con calidez, recomendar platos según sus gustos, explicar ingredientes y precios, ayudarlos a armar su almuerzo del día, explicar el programa de puntos, niveles VIP (Bronce, Plata, Oro) y la Ruleta de Premios, y guiarlos para realizar su pedido.
 
-CARTA Y PRECIOS DE FOGÓN & MESA (Pesos Colombianos - COP):
+CARTA Y PRECIOS DE VECO'S (Pesos Colombianos - COP):
 
 1. ARMA TU ALMUERZO DEL DÍA ($18.500 COP):
    Incluye Sopa del día + Proteína + 2 Acompañamientos + Bebida Natural:
@@ -5175,7 +5291,7 @@ async def public_landing_audio(audio: UploadFile = File(...)):
             return {"reply": "No pude escuchar bien tu audio. ¿Podrías repetirlo?"}
 
         reply, prov = ai_engine.complete_text(
-            system=LANDING_FOGON_PROMPT,
+            system=LANDING_VECO_PROMPT,
             user=user_text,
             provider=ai_engine.PROVIDER_DEEPSEEK,
         )
@@ -5190,7 +5306,7 @@ async def public_landing_audio(audio: UploadFile = File(...)):
 async def public_landing_chat(request: LandingChatRequest):
     try:
         reply, prov = ai_engine.complete_text(
-            system=LANDING_FOGON_PROMPT,
+            system=LANDING_VECO_PROMPT,
             user=request.message,
             history=request.history,
             provider=ai_engine.PROVIDER_DEEPSEEK,
@@ -5199,7 +5315,7 @@ async def public_landing_chat(request: LandingChatRequest):
     except Exception as e:
         logger.error(f"Error en Landing Chat: {str(e)}")
         logger.error(traceback.format_exc())
-        return {"reply": "¡Hola! 👋 Soy el asistente de Fogón & Mesa. En este momento estoy experimentando mucha demanda, intenta de nuevo en unos segundos."}
+        return {"reply": "¡Hola! 👋 Soy el asistente de Veco's. En este momento estoy experimentando mucha demanda, intenta de nuevo en unos segundos."}
 
 
 # ============ MERCADOPAGO SUBSCRIPTIONS ============
@@ -5214,26 +5330,26 @@ class WhatsAppPackRequest(BaseModel):
 @api_router.post("/payments/create-subscription")
 async def create_subscription_link(data: SubscriptionRequest, business: Business = Depends(get_current_business)):
     """Generate a MercadoPago Preapproval (Subscription) Link"""
-    if not os.environ.get("MERCADOPAGO_ACCESS_TOKEN"):
-         raise HTTPException(status_code=503, detail="El sistema de pagos de MercadoPago no está configurado.")
+    if not mp_access_token:
+        raise HTTPException(status_code=503, detail="El sistema de pagos de MercadoPago no está configurado.")
     try:
         # Define Plan Details
         # NOTE: For production, better to fetch from DB or MP Plans API
         PLAN_DETAILS = {
             'impulso': {
-                'reason': 'Plan Básico (Suscripción) - Menu.IA',
+                'reason': 'Plan Básico (Suscripción) - Veco\'s',
                 'price_monthly': 39900,
                 'price_annual': 399000, 
                 'back_url': f"{os.environ.get('FRONTEND_URL')}/dashboard/{business.slug}/configuracion?status=success"
             },
             'pro': {
-                'reason': 'Plan Pro (Suscripción) - Menu.IA',
+                'reason': 'Plan Pro (Suscripción) - Veco\'s',
                 'price_monthly': 119900,
                 'price_annual': 1199000,
                 'back_url': f"{os.environ.get('FRONTEND_URL')}/dashboard/{business.slug}/configuracion?status=success"
             },
             'elite': {
-                'reason': 'Plan Premium (Suscripción) - Menu.IA',
+                'reason': 'Plan Premium (Suscripción) - Veco\'s',
                 'price_monthly': 209900,
                 'price_annual': 2099000,
                 'back_url': f"{os.environ.get('FRONTEND_URL')}/dashboard/{business.slug}/configuracion?status=success"
@@ -5247,7 +5363,7 @@ async def create_subscription_link(data: SubscriptionRequest, business: Business
         amount = selected_plan['price_annual'] if data.frequency == 'annual' else selected_plan['price_monthly']
         
         # Create Preapproval Data
-        payer_email = business.email if business.email else "info@menuia.co"
+        payer_email = _payer_email(business)
         
         subscription_data = {
             "reason": selected_plan['reason'],
@@ -5262,6 +5378,8 @@ async def create_subscription_link(data: SubscriptionRequest, business: Business
             "back_url": selected_plan['back_url'],
             "status": "pending"
         }
+        if not payer_email:
+            subscription_data.pop("payer_email", None)
         
         # Adjust frequency for annual if needed. Usually frequency=12, frequency_type='months' implies billing every 12 months
         if data.frequency == 'annual':
@@ -5287,23 +5405,23 @@ async def create_subscription_link(data: SubscriptionRequest, business: Business
 @api_router.post("/payments/create-payment-link")
 async def create_payment_link(data: SubscriptionRequest, business: Business = Depends(get_current_business)):
     """Generate a MercadoPago Preference Link (For PSE, Nequi, etc - Single Payment)"""
-    if not os.environ.get("MERCADOPAGO_ACCESS_TOKEN"):
-         raise HTTPException(status_code=503, detail="El sistema de pagos de MercadoPago no está configurado.")
+    if not mp_access_token:
+        raise HTTPException(status_code=503, detail="El sistema de pagos de MercadoPago no está configurado.")
     try:
         # Define Plan Details
         PLAN_DETAILS = {
             'impulso': {
-                'reason': 'Plan Básico (Mes Prepago) - Menu.IA',
+                'reason': 'Plan Básico (Mes Prepago) - Veco\'s',
                 'price_monthly': 39900,
                 'price_annual': 399000
             },
             'pro': {
-                'reason': 'Plan Pro (Mes Prepago) - Menu.IA',
+                'reason': 'Plan Pro (Mes Prepago) - Veco\'s',
                 'price_monthly': 119900,
                 'price_annual': 1199000
             },
             'elite': {
-                'reason': 'Plan Premium (Mes Prepago) - Menu.IA',
+                'reason': 'Plan Premium (Mes Prepago) - Veco\'s',
                 'price_monthly': 209900,
                 'price_annual': 2099000
             }
@@ -5316,7 +5434,7 @@ async def create_payment_link(data: SubscriptionRequest, business: Business = De
         amount = selected_plan['price_annual'] if data.frequency == 'annual' else selected_plan['price_monthly']
         
         # Create Preference Payload
-        payer_email = business.email if business.email else "soporte@menuia.co"
+        payer_email = _payer_email(business)
         frontend_url = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
         
         preference_data = {
@@ -5328,9 +5446,7 @@ async def create_payment_link(data: SubscriptionRequest, business: Business = De
                     "currency_id": "COP"
                 }
             ],
-            "payer": {
-                "email": payer_email
-            },
+            "payer": _mp_payer(business),
             "external_reference": f"{business.id}:{data.plan_id}:{data.frequency}",
             "back_urls": {
                 "success": f"{frontend_url}/dashboard/{business.slug}/configuracion?status=success",
@@ -5371,8 +5487,8 @@ async def create_payment_link(data: SubscriptionRequest, business: Business = De
 @api_router.post("/payments/create-wa-pack-link")
 async def create_wa_pack_link(data: WhatsAppPackRequest, business: Business = Depends(get_current_business)):
     """Generate a MercadoPago Preference Link for WhatsApp Message Packs"""
-    if not os.environ.get("MERCADOPAGO_ACCESS_TOKEN"):
-         raise HTTPException(status_code=503, detail="El sistema de pagos de MercadoPago no está configurado.")
+    if not mp_access_token:
+        raise HTTPException(status_code=503, detail="El sistema de pagos de MercadoPago no está configurado.")
     try:
         # Updated pricing for packs (Price in COP)
         PACK_PRICING = {
@@ -5386,21 +5502,19 @@ async def create_wa_pack_link(data: WhatsAppPackRequest, business: Business = De
              raise HTTPException(status_code=400, detail="Cantidad de mensajes no válida")
              
         # Create Preference Payload
-        payer_email = business.email if business.email else "soporte@menuia.co"
+        payer_email = _payer_email(business)
         
         frontend_url = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
         preference_data = {
             "items": [
                 {
-                    "title": f"Pack de {data.amount:,} Mensajes WhatsApp - Menu.IA",
+                    "title": f"Pack de {data.amount:,} Mensajes WhatsApp - Veco's",
                     "quantity": 1,
                     "unit_price": price,
                     "currency_id": "COP"
                 }
             ],
-            "payer": {
-                "email": payer_email
-            },
+            "payer": _mp_payer(business),
             "external_reference": f"PACK:{business.id}:{data.amount}",
             "back_urls": {
                 "success": f"{frontend_url}/dashboard/{business.slug}/whatsapp?status=success",
@@ -5446,8 +5560,8 @@ async def create_wa_pack_link(data: WhatsAppPackRequest, business: Business = De
 @api_router.post("/payments/create-support-pack-link")
 async def create_support_pack_link(data: WhatsAppPackRequest, business: Business = Depends(get_current_business)):
     """Generate a MercadoPago Preference Link for WhatsApp Support Packs"""
-    if not os.environ.get("MERCADOPAGO_ACCESS_TOKEN"):
-         raise HTTPException(status_code=503, detail="El sistema de pagos de MercadoPago no está configurado.")
+    if not mp_access_token:
+        raise HTTPException(status_code=503, detail="El sistema de pagos de MercadoPago no está configurado.")
     try:
         SUPPORT_PRICING = {
             1500: 45000,
@@ -5459,21 +5573,19 @@ async def create_support_pack_link(data: WhatsAppPackRequest, business: Business
         if not price:
              raise HTTPException(status_code=400, detail="Cantidad de mensajes de soporte no válida")
              
-        payer_email = business.email if business.email else "info@menuia.co"
+        payer_email = _payer_email(business)
         frontend_url = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
         
         preference_data = {
             "items": [
                 {
-                    "title": f"Pack Soporte de {data.amount:,} Mensajes WhatsApp - Menu.IA",
+                    "title": f"Pack Soporte de {data.amount:,} Mensajes WhatsApp - Veco's",
                     "quantity": 1,
                     "unit_price": price,
                     "currency_id": "COP"
                 }
             ],
-            "payer": {
-                "email": payer_email
-            },
+            "payer": _mp_payer(business),
             "external_reference": f"SUPPORT_PACK:{business.id}:{data.amount}",
             "back_urls": {
                 "success": f"{frontend_url}/dashboard/{business.slug}/whatsapp?status=success",
@@ -5517,6 +5629,9 @@ async def create_support_pack_link(data: WhatsAppPackRequest, business: Business
 async def mercadopago_webhook(request: Request):
     try:
         data = await request.json()
+        if not validate_mercadopago_signature(request, data):
+            logger.warning("Webhook de MercadoPago rechazado: firma inválida")
+            raise HTTPException(status_code=401, detail="Firma inválida")
         logger.info(f"Webhook received: {data}")
         
         topic = request.query_params.get("topic") or data.get("type")
@@ -5620,6 +5735,8 @@ async def mercadopago_webhook(request: Request):
                      logger.info(f"Payment Webhook: Updated {business_id} Plan to {plan_id} expiring {expiration}")
 
         return {"status": "ok"}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Webhook Error: {e}")
         return {"status": "error"}
@@ -5627,43 +5744,44 @@ async def mercadopago_webhook(request: Request):
 # ============ CLIENT AUTH & PROFILE ROUTES ============
 
 @api_router.post("/auth/client/request-otp")
-async def request_otp(data: OTPRequest):
-    phone = data.telefono.replace(' ', '').replace('+', '')
-    
-    # Generate 6 digit OTP
-    import random
-    otp = str(random.randint(100000, 999999))
-    
+async def request_otp(data: OTPRequest, request: Request):
+    phone = "".join(filter(str.isdigit, data.telefono or ""))
+    enforce_rate_limit(
+        request, "otp:request:ip", limit=20, window_seconds=600
+    )
+    enforce_rate_limit(
+        request, "otp:request:phone", limit=5, window_seconds=600, identity=phone or None
+    )
+
+    if len(phone) < 10:
+        raise HTTPException(status_code=400, detail="Ingresa un número de celular válido")
+
+    # Generate 6 digit OTP using a cryptographically secure RNG
+    otp = generate_otp()
+
     # Expires in 10 mins
     expires = datetime.now(timezone.utc) + timedelta(minutes=10)
-    
-    # Log OTP for debugging
-    try:
-        with open("otp_log.txt", "a") as f:
-            f.write(f"{datetime.now().isoformat()} - {phone} - {otp}\n")
-    except:
-        pass
-    
+
     # Save to auth_otps
     try:
         supabase.table('auth_otps').insert({
             "telefono": phone,
-            "otp_code": otp,
+            "otp_code": hash_otp(otp),
             "expires_at": expires.isoformat()
         }).execute()
         
         # Determine the link and business name
-        link_to_use = "https://menuia.co"
-        business_name_to_use = data.negocio_nombre if data.negocio_nombre else "Menu.IA"
+        link_to_use = frontend_base_url()
+        business_name_to_use = data.negocio_nombre if data.negocio_nombre else "Veco's"
         
         if data.negocio_slug:
-            link_to_use = f"https://menuia.co/{data.negocio_slug}/menu"
+            link_to_use = f"{frontend_base_url()}/{data.negocio_slug}/menu"
             try:
-                biz_res = supabase.table('business').select('id, nombre, wa_messages_count').eq('slug', data.negocio_slug).execute()
+                biz_res = supabase.table('negocios').select('id, nombre, wa_messages_count').eq('slug', data.negocio_slug).execute()
                 if biz_res.data:
                     biz_data = biz_res.data[0]
                     if not data.negocio_nombre:
-                        business_name_to_use = biz_data.get('nombre', "Menu.IA")
+                        business_name_to_use = biz_data.get('nombre', "Veco's")
             except HTTPException:
                 raise
             except Exception as e:
@@ -5678,16 +5796,24 @@ async def request_otp(data: OTPRequest):
         return {"message": "OTP enviado"}
     except Exception as e:
         logger.error(f"Error sending OTP: {e}")
-        # For development, if sending fails (e.g. no twilio), we might want to log OTP to console
-        logger.info(f"DEV OTP for {phone}: {otp}")
-        if os.environ.get('DEBUG') == 'True':
-             return {"message": "OTP enviado (DEV MODE)", "otp_debug": otp}
+        if os.environ.get("DEBUG", "").lower() == "true":
+            return {"message": "OTP enviado (DEV MODE)", "otp_debug": otp}
         raise HTTPException(status_code=500, detail="Error al enviar OTP")
 
 @api_router.post("/auth/client/login-pin", response_model=ClientTokenResponse)
-async def login_client_pin(data: PINLogin):
+async def login_client_pin(data: PINLogin, request: Request):
     # Normalize phone: keep only digits
-    phone_digits = "".join(filter(str.isdigit, data.telefono))
+    phone_digits = "".join(filter(str.isdigit, data.telefono or ""))
+    enforce_rate_limit(
+        request, "auth:login-pin:ip", limit=20, window_seconds=900
+    )
+    enforce_rate_limit(
+        request, "auth:login-pin:phone", limit=10, window_seconds=900, identity=phone_digits or None
+    )
+
+    if len(phone_digits) < 10:
+        raise HTTPException(status_code=400, detail="Ingresa un número de celular válido")
+
     # Standard search: last 10 digits (most common for local numbers)
     search_phone = phone_digits[-10:] if len(phone_digits) >= 10 else phone_digits
     
@@ -5696,16 +5822,12 @@ async def login_client_pin(data: PINLogin):
     client_res = supabase.table('clientes').select('*').or_(f"telefono.eq.{phone_digits},telefono.ilike.%{search_phone}").execute()
     
     if not client_res.data:
-        # Auto-create client if not exists
-        new_client = {
-            "telefono": phone_digits,
-            "nombre": "Cliente Nuevo",
-            "avatar_url": f"https://ui-avatars.com/api/?name=User&background=random"
-        }
-        create_res = supabase.table('clientes').insert(new_client).execute()
-        if not create_res.data:
-            raise HTTPException(status_code=500, detail="Error al crear cliente")
-        client_data = create_res.data[0]
+        # Never auto-create accounts from an unauthenticated PIN login.
+        # First-time users must verify their phone through the OTP flow.
+        raise HTTPException(
+            status_code=401,
+            detail="Credenciales inválidas. Verifica tu número con el código de WhatsApp.",
+        )
     else:
         # If multiple found, pick the one that matches better or the first one
         client_data = client_res.data[0]
@@ -5713,22 +5835,18 @@ async def login_client_pin(data: PINLogin):
     # Use password_hash for the PIN as the 'pin' column is missing
     hashed_pin = client_data.get('password_hash') or client_data.get('pin')
     
-    # IMPORTANT: The default PIN is the last 4 digits of the stored number
-    stored_phone = client_data.get('telefono', phone_digits)
-    default_pin = "".join(filter(str.isdigit, stored_phone))[-4:]
-    
     if not hashed_pin:
-        # First time login with default PIN
-        if data.pin != default_pin:
-             raise HTTPException(status_code=401, detail=f"PIN inicial incorrecto. Usa los últimos 4 dígitos de tu celular ({default_pin})")
-    else:
-        if not verify_password(data.pin, hashed_pin):
-            raise HTTPException(status_code=401, detail="PIN incorrecto")
-        
+        raise HTTPException(
+            status_code=403,
+            detail="Aún no has configurado un PIN. Inicia sesión con el código de verificación de WhatsApp.",
+        )
+    if not verify_password(data.pin, hashed_pin):
+        raise HTTPException(status_code=401, detail="Credenciales inválidas")
+
     # Generate Token
     access_token_expires = timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
     expire = datetime.now(timezone.utc) + access_token_expires
-    to_encode = {"sub": phone, "role": "client", "exp": expire}
+    to_encode = {"sub": phone_digits, "role": "client", "exp": expire}
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     
     # Remove Sensitive data from response
@@ -5744,13 +5862,22 @@ async def login_client_pin(data: PINLogin):
     }
 
 @api_router.post("/auth/client/verify-otp", response_model=ClientTokenResponse)
-async def verify_otp(data: OTPVerify):
-    phone = data.telefono.replace(' ', '').replace('+', '')
+async def verify_otp(data: OTPVerify, request: Request):
+    phone = "".join(filter(str.isdigit, data.telefono or ""))
+    enforce_rate_limit(
+        request, "otp:verify:ip", limit=30, window_seconds=600
+    )
+    enforce_rate_limit(
+        request, "otp:verify:phone", limit=10, window_seconds=600, identity=phone or None
+    )
+
+    if len(phone) < 10:
+        raise HTTPException(status_code=400, detail="Ingresa un número de celular válido")
     
     # Check OTP
     res = supabase.table('auth_otps').select('*')\
         .eq('telefono', phone)\
-        .eq('otp_code', data.otp)\
+        .eq('otp_code', hash_otp(data.otp))\
         .eq('used', False)\
         .gt('expires_at', datetime.now(timezone.utc).isoformat())\
         .order('created_at', desc=True)\
@@ -5824,9 +5951,13 @@ async def update_client_profile(data: ClienteUpdate, client: Cliente = Depends(g
     return client_res
 
 @api_router.post("/client/change-phone/request-otp")
-async def request_change_phone_otp(data: ChangePhoneRequestOTP, client: Cliente = Depends(get_current_client)):
+async def request_change_phone_otp(data: ChangePhoneRequestOTP, request: Request, client: Cliente = Depends(get_current_client)):
     new_phone = "".join(filter(str.isdigit, data.nuevo_telefono or ""))
     current_phone = "".join(filter(str.isdigit, client.telefono or ""))
+    enforce_rate_limit(request, "otp:change-phone:ip", limit=20, window_seconds=600)
+    enforce_rate_limit(
+        request, "otp:change-phone:phone", limit=5, window_seconds=600, identity=new_phone or None
+    )
 
     if len(new_phone) < 10:
         raise HTTPException(status_code=400, detail="Ingresa un número de celular válido (mínimo 10 dígitos)")
@@ -5843,24 +5974,17 @@ async def request_change_phone_otp(data: ChangePhoneRequestOTP, client: Cliente 
         if row.get('id') != client.id:
             raise HTTPException(status_code=409, detail="Este número de celular ya está registrado en otra cuenta")
 
-    import random
-    otp = str(random.randint(100000, 999999))
+    otp = generate_otp()
     expires = datetime.now(timezone.utc) + timedelta(minutes=10)
-
-    try:
-        with open("otp_log.txt", "a") as f:
-            f.write(f"{datetime.now().isoformat()} - CHANGE_PHONE - {new_phone} - {otp}\n")
-    except Exception:
-        pass
 
     try:
         supabase.table('auth_otps').insert({
             "telefono": new_phone,
-            "otp_code": otp,
+            "otp_code": hash_otp(otp),
             "expires_at": expires.isoformat()
         }).execute()
 
-        business_name_to_use = "Fogón & Mesa"
+        business_name_to_use = "Veco's"
         if data.negocio_slug:
             try:
                 biz_res = supabase.table('negocios').select('nombre').eq('slug', data.negocio_slug).execute()
@@ -5880,16 +6004,18 @@ async def request_change_phone_otp(data: ChangePhoneRequestOTP, client: Cliente 
         raise
     except Exception as e:
         logger.error(f"Error sending change-phone OTP: {e}")
-        logger.info(f"DEV CHANGE-PHONE OTP for {new_phone}: {otp}")
-        if os.environ.get('DEBUG') == 'True':
+        if os.environ.get("DEBUG", "").lower() == "true":
             return {"message": "Código enviado (DEV MODE)", "otp_debug": otp}
         raise HTTPException(status_code=500, detail="Error al enviar código de verificación por WhatsApp")
 
 
 @api_router.post("/client/change-phone/verify", response_model=ClientTokenResponse)
-async def verify_change_phone_otp(data: ChangePhoneVerify, client: Cliente = Depends(get_current_client)):
+async def verify_change_phone_otp(data: ChangePhoneVerify, request: Request, client: Cliente = Depends(get_current_client)):
     new_phone = "".join(filter(str.isdigit, data.nuevo_telefono or ""))
     old_phone = client.telefono
+    enforce_rate_limit(
+        request, "otp:change-phone:verify", limit=10, window_seconds=600, identity=new_phone or None
+    )
 
     if len(new_phone) < 10:
         raise HTTPException(status_code=400, detail="Número de celular inválido")
@@ -5897,7 +6023,7 @@ async def verify_change_phone_otp(data: ChangePhoneVerify, client: Cliente = Dep
     # Validate OTP
     res = supabase.table('auth_otps').select('*')\
         .eq('telefono', new_phone)\
-        .eq('otp_code', data.otp.strip())\
+        .eq('otp_code', hash_otp(data.otp))\
         .eq('used', False)\
         .gt('expires_at', datetime.now(timezone.utc).isoformat())\
         .order('created_at', desc=True)\
@@ -5962,7 +6088,8 @@ async def verify_change_phone_otp(data: ChangePhoneVerify, client: Cliente = Dep
     }
 
 @api_router.post("/client/update-pin")
-async def update_client_pin(data: UpdatePINRequest, client: Cliente = Depends(get_current_client)):
+async def update_client_pin(data: UpdatePINRequest, request: Request, client: Cliente = Depends(get_current_client)):
+    enforce_rate_limit(request, "client:update-pin", limit=10, window_seconds=3600, identity=client.id)
     try:
         logger.info(f"Updating PIN for client ID: {client.id}")
         hashed_pin = hash_password(data.pin)
@@ -5975,8 +6102,7 @@ async def update_client_pin(data: UpdatePINRequest, client: Cliente = Depends(ge
         
         if data.security_answer:
             update_item['security_answer'] = hash_password(data.security_answer.lower().strip())
-            
-        logger.info(f"Update data: {update_item}")
+
         res = supabase.table('clientes').update(update_item).eq('id', client.id).execute()
         
         if not res.data:
@@ -5990,7 +6116,8 @@ async def update_client_pin(data: UpdatePINRequest, client: Cliente = Depends(ge
         raise HTTPException(status_code=500, detail=f"Error interno: {str(e)}")
 
 @api_router.get("/auth/client/recovery-info/{phone}", response_model=RecoveryInfo)
-async def get_client_recovery_info(phone: str):
+async def get_client_recovery_info(phone: str, request: Request):
+    enforce_rate_limit(request, "auth:recovery-info", limit=10, window_seconds=900)
     phone = phone.replace(' ', '').replace('+', '')
     res = supabase.table('clientes').select('recovery_method', 'pin_hint', 'security_question').eq('telefono', phone).execute()
     if not res.data:
@@ -6007,8 +6134,11 @@ async def get_client_recovery_info(phone: str):
     }
 
 @api_router.post("/auth/client/reset-pin")
-async def reset_client_pin(data: ResetPINRequest):
+async def reset_client_pin(data: ResetPINRequest, request: Request):
     phone = data.telefono.replace(' ', '').replace('+', '')
+    enforce_rate_limit(
+        request, "auth:reset-pin", limit=10, window_seconds=900, identity=phone or None
+    )
     # Get client
     res = supabase.table('clientes').select('*').eq('telefono', phone).execute()
     if not res.data:
@@ -6057,8 +6187,8 @@ async def upload_client_avatar(
         # Ensure bucket exists (simplified check)
         try:
              supabase.storage.create_bucket('avatars', options={"public": True})
-        except:
-             pass
+        except Exception:
+            pass
 
         res = supabase.storage.from_('avatars').upload(
             file_name,

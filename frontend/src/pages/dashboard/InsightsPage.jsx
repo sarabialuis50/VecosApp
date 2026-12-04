@@ -82,7 +82,7 @@ export default function InsightsPage() {
                         <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-purple-600" />
                         <Sparkles className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-6 h-6 text-purple-600 animate-pulse" />
                     </div>
-                    <p className="text-gray-500 font-medium animate-pulse">Burger Full AI está analizando tu negocio...</p>
+                    <p className="text-gray-500 font-medium animate-pulse">Veco's AI está analizando tu negocio...</p>
                 </div>
             </DashboardLayout>
         );

@@ -58,8 +58,8 @@ const PinLogin = ({ slug, onLogin }) => {
     setLoading(true);
     try {
       const response = await axios.post(`${API_BASE}/employee/login/${slug}`, { pin });
-      localStorage.setItem('menu.ia_employee_token', response.data.access_token);
-      localStorage.setItem('menu.ia_employee', JSON.stringify(response.data.employee));
+      localStorage.setItem('vecos_employee_token', response.data.access_token);
+      localStorage.setItem('vecos_employee', JSON.stringify(response.data.employee));
       onLogin(response.data.employee);
       toast.success(`¡Hola, ${response.data.employee.nombre}!`);
     } catch (error) {
@@ -841,15 +841,15 @@ export default function MeseroApp() {
 
   useEffect(() => {
     // Check for existing session
-    const savedEmployee = localStorage.getItem('menu.ia_employee');
+    const savedEmployee = localStorage.getItem('vecos_employee');
     if (savedEmployee) {
       setEmployee(JSON.parse(savedEmployee));
     }
   }, []);
 
   const handleLogout = () => {
-    localStorage.removeItem('menu.ia_employee_token');
-    localStorage.removeItem('menu.ia_employee');
+    localStorage.removeItem('vecos_employee_token');
+    localStorage.removeItem('vecos_employee');
     setEmployee(null);
   };
 

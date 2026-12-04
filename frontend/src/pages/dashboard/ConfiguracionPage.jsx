@@ -161,8 +161,8 @@ const ConfiguracionPage = () => {
     const { pathname } = useLocation();
     const [searchParams, setSearchParams] = useSearchParams();
 
-    // Single-business slug for Fogón & Mesa
-    const currentSlug = slug || user?.slug || 'demo-restaurante';
+    // Single-business slug for Veco's
+    const currentSlug = slug || user?.slug || 'vecos';
 
     // Default to 'domicilios' tab
     const rawTab = searchParams.get('tab');
@@ -326,7 +326,7 @@ const ConfiguracionPage = () => {
     const normalizeDatosPago = (rawDatos) => {
         let localDatos = {};
         try {
-            const saved = localStorage.getItem('fogon_mesa_datos_pago');
+            const saved = localStorage.getItem('vecos_datos_pago');
             if (saved) localDatos = JSON.parse(saved);
         } catch (e) {}
 
@@ -406,8 +406,7 @@ const ConfiguracionPage = () => {
             }
             toast.success('Código QR adjuntado correctamente');
         } catch (error) {
-            // Keep local dataUrl in demo mode
-            toast.success('Código QR adjuntado correctamente');
+            toast.error('No se pudo subir el código QR. Intenta de nuevo.');
         } finally {
             setUploadingQrMethod(null);
             e.target.value = '';
@@ -627,7 +626,7 @@ const ConfiguracionPage = () => {
 
             try {
                 if (businessData.datos_pago) {
-                    localStorage.setItem('fogon_mesa_datos_pago', JSON.stringify(businessData.datos_pago));
+                    localStorage.setItem('vecos_datos_pago', JSON.stringify(businessData.datos_pago));
                 }
                 if (businessData.metodos_pago) {
                     localStorage.setItem('vecos_metodos_pago', JSON.stringify(normalizedPago(businessData.metodos_pago)));
@@ -1223,9 +1222,6 @@ const ConfiguracionPage = () => {
 
 
 
-                    {/* MENU TAB — Replaced by CatalogoMaestroPage in multi-sede architecture */}
-
-
                     {/* DOMICILIOS TAB */}
                     <TabsContent value="domicilios" className="space-y-6 outline-none">
                         <Card className="rounded-[2.5rem] border-none shadow-sm overflow-hidden bg-white">
@@ -1678,7 +1674,7 @@ const ConfiguracionPage = () => {
                                                                     type="text"
                                                                     value={methodDetails.llave || ''}
                                                                     onChange={(e) => updatePaymentDetail('link', 'llave', e.target.value)}
-                                                                    placeholder="Ej: @fogonmesa o celular"
+                                                                    placeholder="Ej: @vecos o celular"
                                                                     className="h-10 rounded-xl bg-white border-gray-200 text-xs font-semibold focus-visible:ring-[#4ADE80]"
                                                                 />
                                                             </div>

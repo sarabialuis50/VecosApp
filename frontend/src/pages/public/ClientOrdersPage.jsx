@@ -15,9 +15,9 @@ export default function ClientOrdersPage() {
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    const accountUrl = slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/mi-cuenta` : '/mi-cuenta';
-    const menuUrl = slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/menu` : '/menu';
-    const trackingUrl = (orderId) => slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/mis-pedidos?order=${orderId}` : `/mis-pedidos?order=${orderId}`;
+    const accountUrl = slug && slug !== 'vecos' && slug !== 'vecos' ? `/${slug}/mi-cuenta` : '/mi-cuenta';
+    const menuUrl = slug && slug !== 'vecos' && slug !== 'vecos' ? `/${slug}/menu` : '/menu';
+    const trackingUrl = (orderId) => slug && slug !== 'vecos' && slug !== 'vecos' ? `/${slug}/mis-pedidos?order=${orderId}` : `/mis-pedidos?order=${orderId}`;
 
     // Hidden orders state (frontend hide only)
     const [hiddenOrderIds, setHiddenOrderIds] = useState(() => {
@@ -33,38 +33,30 @@ export default function ClientOrdersPage() {
     };
 
     useEffect(() => {
-        let activeToken = token;
-        if (!activeToken) {
+        let clientPhone = '';
+        if (!token) {
             try {
-                const savedProf = localStorage.getItem('universal_client_profile');
+                const savedProf = localStorage.getItem('vecos_client_profile');
                 if (savedProf) {
                     const prof = JSON.parse(savedProf);
-                    const clean = String(prof.telefono || '').replace(/\D/g, '').slice(-10);
-                    if (clean) {
-                        activeToken = `vecos-client-session:${clean}`;
-                        localStorage.setItem('client_token', activeToken);
-                    }
+                    clientPhone = String(prof.telefono || '').replace(/\D/g, '').slice(-10);
                 }
             } catch {}
         }
-        if (!activeToken) {
+        if (!token && !clientPhone) {
             try {
                 const all = JSON.parse(localStorage.getItem('vecos_orders') || '[]');
                 if (Array.isArray(all) && all.length > 0) {
-                    const phone = String(all[0].cliente_telefono || '').replace(/\D/g, '').slice(-10);
-                    if (phone) {
-                        activeToken = `vecos-client-session:${phone}`;
-                        localStorage.setItem('client_token', activeToken);
-                    }
+                    clientPhone = String(all[0].cliente_telefono || '').replace(/\D/g, '').slice(-10);
                 }
             } catch {}
         }
 
-        if (!activeToken) {
+        if (!token && !clientPhone) {
             navigate(accountUrl);
             return;
         }
-        fetchOrders(activeToken);
+        fetchOrders(token, clientPhone);
     }, [token, slug, accountUrl]);
 
     const markOrdersAsSeen = (ordersList) => {
@@ -79,13 +71,10 @@ export default function ClientOrdersPage() {
         }
     };
 
-    const fetchOrders = async (activeToken = token) => {
-        let clientPhone = '';
-        if (activeToken && activeToken.startsWith('vecos-client-session:')) {
-            clientPhone = activeToken.replace('vecos-client-session:', '');
-        } else {
+    const fetchOrders = async (activeToken = token, clientPhone = '') => {
+        if (!activeToken && !clientPhone) {
             try {
-                const saved = localStorage.getItem('universal_client_profile');
+                const saved = localStorage.getItem('vecos_client_profile');
                 if (saved) clientPhone = String(JSON.parse(saved).telefono || '').replace(/\D/g, '').slice(-10);
             } catch {}
         }
@@ -116,12 +105,10 @@ export default function ClientOrdersPage() {
                     ? 'https://vecosapp.onrender.com/api'
                     : '');
             const apiBase = rawApi ? (rawApi.endsWith('/api') ? rawApi : `${rawApi.replace(/\/+$/, '')}/api`) : '/api';
-            const headers = activeToken && !activeToken.startsWith('vecos-client-session:')
-                ? { Authorization: `Bearer ${activeToken}` }
-                : {};
+            const headers = activeToken ? { Authorization: `Bearer ${activeToken}` } : {};
             const api = axios.create({ baseURL: apiBase, headers });
 
-            if (activeToken && !activeToken.startsWith('vecos-client-session:')) {
+            if (activeToken) {
                 const res = await api.get('/client/orders');
                 if (Array.isArray(res.data)) remoteOrders = res.data;
             } else if (clientPhone) {

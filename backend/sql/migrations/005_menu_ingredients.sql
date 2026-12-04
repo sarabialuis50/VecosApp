@@ -5,11 +5,16 @@ CREATE TABLE IF NOT EXISTS public.ingredients (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name TEXT NOT NULL UNIQUE,
     category TEXT NOT NULL DEFAULT 'acompanante', -- 'proteina', 'arroz', 'sopa', 'ensalada', 'acompanante', 'verdura', 'bebida'
+    menu_categories JSONB NOT NULL DEFAULT '[]'::jsonb,
     is_available BOOLEAN NOT NULL DEFAULT true,
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
 );
+
+-- Compatibilidad con bases creadas antes de existir menu_categories
+ALTER TABLE public.ingredients
+    ADD COLUMN IF NOT EXISTS menu_categories JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS public.menu_item_ingredients (
     menu_item_id UUID NOT NULL,
@@ -27,7 +32,7 @@ CREATE INDEX IF NOT EXISTS idx_menu_item_ingredients_item
 CREATE INDEX IF NOT EXISTS idx_menu_item_ingredients_ingredient
     ON public.menu_item_ingredients (ingredient_id);
 
--- Datos base sugeridos para Fogón & Mesa
+-- Datos base sugeridos para Veco's
 INSERT INTO public.ingredients (name, category, is_available, is_active) VALUES
     ('Pechuga de pollo', 'proteina', true, true),
     ('Churrasco de res', 'proteina', true, true),
@@ -48,3 +53,9 @@ INSERT INTO public.ingredients (name, category, is_available, is_active) VALUES
     ('Papa criolla', 'acompanante', true, true),
     ('Verduras salteadas', 'verdura', true, true)
 ON CONFLICT (name) DO NOTHING;
+
+-- Permisos para Supabase (el backend usa service_role; el menú público sólo lee)
+GRANT ALL ON TABLE public.ingredients TO service_role;
+GRANT ALL ON TABLE public.menu_item_ingredients TO service_role;
+GRANT SELECT ON TABLE public.ingredients TO anon, authenticated;
+GRANT SELECT ON TABLE public.menu_item_ingredients TO anon, authenticated;

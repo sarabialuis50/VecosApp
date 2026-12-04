@@ -76,17 +76,16 @@ agenthub/agents/youtube/db
 # Build caches
 .cache/
 
-# Mobile development
-android-sdk/ frontend/node_modules/.cache/default-development/1.pack
-frontend/node_modules/.cache/default-development/2.pack
-frontend/node_modules/.cache/default-development/1.pack
-frontend/node_modules/.cache/default-development/3.pack
-frontend/node_modules/.cache/default-development/0.pack
--e 
+# Archivos temporales y volcados de depuración
+tmp/
+*.diff
+*.out
+*-output.txt
+
 # Environment files
 *.env
 *.env.*
-frontend/node_modules/.cache/default-development/5.pack
+!*.env.example
 
 # WhatsApp Bridge local session
 whatsapp-bridge/auth_info/

@@ -51,7 +51,7 @@ export const InstallPWAInstructions = ({ businessName, businessLogo }) => {
                     <div className="size-16 rounded-2xl overflow-hidden bg-slate-100 shadow-sm border border-slate-200 mb-4 p-1">
                         <div className="w-full h-full rounded-xl overflow-hidden">
                             <img
-                                src={businessLogo || `https://ui-avatars.com/api/?name=${businessName || 'Menu.IA'}&background=22C55E&color=fff&bold=true`}
+                                src={businessLogo || `https://ui-avatars.com/api/?name=${businessName || "Veco's"}&background=22C55E&color=fff&bold=true`}
                                 alt={businessName}
                                 className="w-full h-full object-cover"
                             />

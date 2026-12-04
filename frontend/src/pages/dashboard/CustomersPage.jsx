@@ -95,7 +95,7 @@ export default function CustomersPage() {
 
             let savedTiers = { nivel_bronce_min: 0, nivel_plata_min: 300, nivel_oro_min: 1000 };
             try {
-                const raw = localStorage.getItem('fogon_mesa_loyalty_tiers');
+                const raw = localStorage.getItem('vecos_loyalty_tiers');
                 if (raw) savedTiers = { ...savedTiers, ...JSON.parse(raw) };
             } catch (e) {}
 
@@ -566,7 +566,7 @@ export default function CustomersPage() {
                                                 </DropdownMenuTrigger>
                                                 <DropdownMenuContent align="end" className="rounded-2xl border-2 border-gray-100 shadow-xl p-2 min-w-[180px]">
                                                     <DropdownMenuItem
-                                                        onClick={() => navigate(`/dashboard/${slug}/clientes/${customer.id}`)}
+                                                        onClick={() => navigate(`/clientes/${customer.id}`)}
                                                         className="rounded-xl px-4 py-3 text-xs font-bold gap-3 focus:bg-green-50 focus:text-[#22C55E] cursor-pointer"
                                                     >
                                                         <BarChart3 className="w-4 h-4" /> Análisis Táctico

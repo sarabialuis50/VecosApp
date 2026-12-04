@@ -1,6 +1,7 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
+import { useAuth } from '@/context/AuthContext';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -10,7 +11,7 @@ import {
     Check,
     Search,
     Download,
-    Filter,
+    Loader2,
     X,
     Calendar as CalendarIcon
 } from 'lucide-react';
@@ -21,44 +22,74 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@/components/ui/popover";
-import { format, isWithinInterval, parse, startOfDay, endOfDay } from "date-fns";
+import { format, parse } from "date-fns";
 import { es } from "date-fns/locale";
+import { toast } from 'sonner';
 
 export default function CustomerHistoryPage() {
     const { slug = 'vecos', customerId } = useParams();
     const navigate = useNavigate();
+    const { api } = useAuth();
 
     const [searchTerm, setSearchTerm] = useState('');
     const [date, setDate] = useState(null);
+    const [customer, setCustomer] = useState({ name: '', id: customerId });
+    const [history, setHistory] = useState([]);
+    const [loading, setLoading] = useState(true);
 
-    const customer = {
-        name: 'Carlos Rodríguez',
-        id: 'CAR00001'
-    };
+    useEffect(() => {
+        let alive = true;
+        const fetchData = async () => {
+            setLoading(true);
+            try {
+                const [customerRes, historyRes] = await Promise.all([
+                    api().get(`/loyalty/${slug}/points/${customerId}`),
+                    api().get(`/loyalty/${slug}/transactions/${customerId}?limit=200`),
+                ]);
+                if (!alive) return;
 
-    const initialHistory = [
-        { id: '#TRX-9921', date: '12 Oct 2023', product: 'Pestaña de Lomo', name: 'Almuerzo Familiar', amount: '$145.000', points: '+145', status: 'COMPLETADO' },
-        { id: '#TRX-9854', date: '08 Oct 2023', product: 'Baby Beef', name: 'Cena Ejecutiva', amount: '$78.000', points: '+78', status: 'COMPLETADO' },
-        { id: '#TRX-9712', date: '01 Oct 2023', product: 'Bebidas y Entradas', name: 'After Office', amount: '$112.000', points: '+112', status: 'COMPLETADO' },
-        { id: '#TRX-9601', date: '25 Sep 2023', product: 'Parrillada Mixta', name: 'Cena Amigos', amount: '$210.000', points: '+210', status: 'COMPLETADO' },
-        { id: '#TRX-9588', date: '18 Sep 2023', product: 'Salmón Grillé', name: 'Almuerzo Ejecutivo', amount: '$65.000', points: '+65', status: 'COMPLETADO' }
-    ];
+                setCustomer({
+                    name: customerRes.data?.nombre || customerId,
+                    id: customerId,
+                });
 
-    // Filter Logic
+                const mapped = (Array.isArray(historyRes.data) ? historyRes.data : []).map((tx) => {
+                    const points = Number(tx.puntos || 0);
+                    const isRedeem = tx.tipo === 'canjeado' || tx.tipo === 'canje';
+                    return {
+                        id: tx.id ? String(tx.id).slice(0, 8) : '-',
+                        date: tx.created_at ? format(new Date(tx.created_at), 'dd MMM yyyy', { locale: es }) : '-',
+                        product: tx.descripcion || (isRedeem ? 'Canje de puntos' : 'Compra'),
+                        name: tx.descripcion || '-',
+                        amount: tx.monto ? `$${Number(tx.monto).toLocaleString('es-CO')}` : '-',
+                        points: `${isRedeem ? '-' : '+'}${Math.abs(points)}`,
+                        status: isRedeem ? 'CANJEADO' : 'COMPLETADO',
+                    };
+                });
+                setHistory(mapped);
+            } catch (error) {
+                console.error('Error fetching customer history:', error);
+                toast.error('No se pudo cargar el historial del cliente');
+            } finally {
+                if (alive) setLoading(false);
+            }
+        };
+
+        if (slug && customerId) fetchData();
+        return () => { alive = false; };
+    }, [slug, customerId, api]);
+
     const filteredHistory = useMemo(() => {
-        return initialHistory.filter(item => {
+        return history.filter(item => {
+            const term = searchTerm.toLowerCase();
             const matchesSearch =
-                item.product.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                item.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                item.name.toLowerCase().includes(searchTerm.toLowerCase());
+                item.product.toLowerCase().includes(term) ||
+                item.id.toLowerCase().includes(term) ||
+                item.name.toLowerCase().includes(term);
 
             if (!date) return matchesSearch;
 
-            // Parse date from "12 Oct 2023" format
-            // We use 'es' locale if needed, but the original mock uses month abbreviations.
-            // For simplicity and robustness in this mock, we convert it to a date object.
             const itemDate = parse(item.date, 'dd MMM yyyy', new Date(), { locale: es });
-
             const isSameDate =
                 itemDate.getDate() === date.getDate() &&
                 itemDate.getMonth() === date.getMonth() &&
@@ -66,7 +97,7 @@ export default function CustomerHistoryPage() {
 
             return matchesSearch && isSameDate;
         });
-    }, [searchTerm, date]);
+    }, [history, searchTerm, date]);
 
     // CSV Export Logic (Excel Compatible)
     const handleExportExcel = () => {
@@ -104,7 +135,7 @@ export default function CustomerHistoryPage() {
                 {/* Header Section */}
                 <div className="mb-8 space-y-4">
                     <button
-                        onClick={() => navigate(`/dashboard/${slug}/clientes/${customerId}`)}
+                        onClick={() => navigate(`/clientes/${customerId}`)}
                         className="flex items-center gap-2 text-gray-400 hover:text-[#22C55E] transition-all group"
                     >
                         <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
@@ -195,7 +226,16 @@ export default function CustomerHistoryPage() {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-50">
-                                {filteredHistory.length > 0 ? filteredHistory.map((item, idx) => (
+                                {loading ? (
+                                    <tr>
+                                        <td colSpan="6" className="px-10 py-20 text-center">
+                                            <div className="flex flex-col items-center gap-4 text-gray-400">
+                                                <Loader2 className="w-8 h-8 animate-spin" />
+                                                <p className="text-sm font-black uppercase tracking-widest">Cargando historial...</p>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ) : filteredHistory.length > 0 ? filteredHistory.map((item, idx) => (
                                     <tr key={idx} className="hover:bg-green-50/20 transition-all group">
                                         <td className="px-10 py-8">
                                             <p className="text-xs font-black text-[#22C55E] tracking-tight">{item.id}</p>

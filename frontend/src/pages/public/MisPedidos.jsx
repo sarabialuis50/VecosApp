@@ -26,8 +26,8 @@ export default function MisPedidos() {
   const [hasSearched, setHasSearched] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
 
-  const accountUrl = slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/mi-cuenta` : '/mi-cuenta';
-  const menuUrl = slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/menu` : '/menu';
+  const accountUrl = slug && slug !== 'vecos' && slug !== 'vecos' ? `/${slug}/mi-cuenta` : '/mi-cuenta';
+  const menuUrl = slug && slug !== 'vecos' && slug !== 'vecos' ? `/${slug}/menu` : '/menu';
   const backTarget = localStorage.getItem('client_token') ? accountUrl : menuUrl;
 
   useEffect(() => {

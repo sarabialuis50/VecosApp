@@ -15,13 +15,13 @@ const slides = [
     content: (
       <div className="flex flex-col items-center text-center justify-center h-full max-w-4xl mx-auto px-6">
         <div className="w-32 h-32 sm:w-48 sm:h-48 mb-8 relative flex items-center justify-center">
-          <img src="/logos/burger-full-logo.jpg" alt="Burger Full" className="w-full h-full object-contain relative z-10 drop-shadow-[0_0_30px_rgba(250,204,21,0.3)] rounded-full" />
+          <img src="/logos/vecos-logo.jpg" alt="Veco's" className="w-full h-full object-contain relative z-10 drop-shadow-[0_0_30px_rgba(250,204,21,0.3)] rounded-full" />
         </div>
         <h1 className="text-6xl sm:text-8xl font-black text-white mb-6 leading-tight uppercase tracking-tighter">
           BURGER <span className="text-yellow-400">FULL</span>
         </h1>
         <p className="text-xl sm:text-3xl text-gray-300 font-medium tracking-wide">
-          La evolución digital impulsada por Menu.IA.
+          La evolución digital impulsada por Veco's.
         </p>
       </div>
     )
@@ -59,7 +59,7 @@ const slides = [
             La Solución Todo-en-Uno
           </div>
           <h2 className="text-5xl sm:text-6xl font-black text-white leading-tight mb-8">Un Ecosistema Tecnológico<br/><span className="text-yellow-400">Sin Límites</span></h2>
-          <p className="text-xl text-gray-300 max-w-3xl mx-auto">Burger Full ya no necesita 5 herramientas distintas. Hemos integrado toda la operación, el marketing y la administración en un solo lugar.</p>
+          <p className="text-xl text-gray-300 max-w-3xl mx-auto">Veco's ya no necesita 5 herramientas distintas. Hemos integrado toda la operación, el marketing y la administración en un solo lugar.</p>
         </div>
       </div>
     )
@@ -70,7 +70,7 @@ const slides = [
       <div className="flex flex-col h-full max-w-6xl mx-auto px-6 justify-center">
         <div className="mb-12">
           <h2 className="text-4xl font-black text-white mb-4">Módulos de <span className="text-yellow-400">Operación</span></h2>
-          <p className="text-gray-400 text-xl">Velocidad y control absoluto en el día a día de Burger Full.</p>
+          <p className="text-gray-400 text-xl">Velocidad y control absoluto en el día a día de Veco's.</p>
         </div>
         <div className="grid grid-cols-4 gap-6">
           {[
@@ -175,10 +175,10 @@ const slides = [
           <div className="bg-[#1A1A1A] border border-gray-800 p-4 rounded-[2.5rem] shadow-2xl relative">
             <div className="bg-black rounded-[2rem] p-6 space-y-4 h-[400px] overflow-hidden flex flex-col justify-end">
               <div className="bg-gray-800 p-4 rounded-2xl rounded-bl-none text-gray-300 text-sm self-start max-w-[80%]">
-                ¡Hola! Quiero 2 hamburguesas Burger Full clásicas pero sin cebolla por favor. Y para enviar a San José.
+                ¡Hola! Quiero 2 hamburguesas Veco's clásicas pero sin cebolla por favor. Y para enviar a San José.
               </div>
               <div className="bg-yellow-500 p-4 rounded-2xl rounded-br-none text-black font-medium text-sm self-end max-w-[85%] shadow-lg shadow-yellow-500/20">
-                ¡Claro! 🍔 2 Hamburguesas Burger Full (Sin cebolla). Total: $30.000 COP. ¿Añadimos papas o bebida a tu pedido?
+                ¡Claro! 🍔 2 Hamburguesas Veco's (Sin cebolla). Total: $30.000 COP. ¿Añadimos papas o bebida a tu pedido?
               </div>
             </div>
           </div>
@@ -187,23 +187,23 @@ const slides = [
     )
   },
   {
-    id: 'supersede',
+    id: 'operacion',
     content: (
       <div className="flex flex-row h-full max-w-6xl mx-auto px-6 py-12 items-center gap-12">
         <div className="flex-1 space-y-8">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-yellow-400/10 text-yellow-400 font-bold border border-yellow-400/20">
             <Store className="w-5 h-5" />
-            Crecimiento
+            Operación
           </div>
-          <h2 className="text-4xl sm:text-5xl font-black text-white leading-tight">Control Multi-Sede</h2>
+          <h2 className="text-4xl sm:text-5xl font-black text-white leading-tight">Un solo local, todo bajo control</h2>
           <p className="text-xl text-gray-400 leading-relaxed">
-            Burger Full está diseñado para expandirse. Gestiona todas tus sucursales futuras desde un solo panel maestro.
+            Veco's concentra el menú, los pedidos, la cocina y el inventario en un solo panel pensado para la operación diaria del restaurante.
           </p>
           <ul className="space-y-4">
             {[
-              "Rol Super Admin para dueños",
-              "Métricas consolidadas por sede",
-              "Administración central de catálogos"
+              "Menú y precios actualizados al instante",
+              "Cocina y pedidos en tiempo real",
+              "Inventario y fidelización en el mismo lugar"
             ].map((text, i) => (
               <li key={i} className="flex items-center gap-3 text-lg text-gray-300">
                 <CheckCircle2 className="w-6 h-6 text-yellow-400 shrink-0" />
@@ -217,17 +217,17 @@ const slides = [
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-yellow-400/20 rounded-lg flex items-center justify-center text-yellow-400 font-bold">👑</div>
               <div>
-                <h4 className="font-bold text-white">Burger Full - Control Central</h4>
-                <p className="text-xs text-gray-400">Todas las sucursales</p>
+                <h4 className="font-bold text-white">Veco's - Panel del negocio</h4>
+                <p className="text-xs text-gray-400">Operación del día</p>
               </div>
             </div>
             <BarChart3 className="text-gray-500" />
           </div>
           <div className="space-y-4">
-            {['Sede Norte (Activa)', 'Sede Sur (Activa)', 'Sede Centro (Pausada)'].map((s, i) => (
+            {['Menú digital (Activo)', 'Pedidos en tiempo real (Activo)', 'Inventario del local (Al día)'].map((s, i) => (
               <div key={i} className="bg-black p-4 rounded-xl flex items-center justify-between">
                 <span className="text-gray-300 font-medium">{s}</span>
-                <div className={`w-3 h-3 rounded-full ${i < 2 ? 'bg-yellow-400' : 'bg-red-500'}`}></div>
+                <div className={`w-3 h-3 rounded-full ${i < 2 ? 'bg-yellow-400' : 'bg-green-500'}`}></div>
               </div>
             ))}
           </div>
@@ -244,7 +244,7 @@ const slides = [
             <TrendingUp className="w-12 h-12" />
           </div>
           <h2 className="text-5xl sm:text-6xl font-black text-white leading-tight mb-6">El Retorno de Inversión</h2>
-          <p className="text-2xl text-gray-300 mb-12">Digitalizar Burger Full no es un gasto, es una <span className="text-yellow-400 font-bold border-b-2 border-yellow-400">máquina de utilidades</span>.</p>
+          <p className="text-2xl text-gray-300 mb-12">Digitalizar Veco's no es un gasto, es una <span className="text-yellow-400 font-bold border-b-2 border-yellow-400">máquina de utilidades</span>.</p>
         </div>
         
         <div className="grid grid-cols-2 gap-6 w-full text-left mb-16">

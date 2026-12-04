@@ -57,7 +57,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import { format, isWithinInterval, startOfDay, endOfDay, parseISO } from 'date-fns';
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 
 export default function HistorialPedidosPage() {
     const { slug = 'vecos' } = useParams();
@@ -173,7 +173,7 @@ export default function HistorialPedidosPage() {
         currentPage * itemsPerPage
     );
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (filteredOrders.length === 0) {
             toast.error("No hay datos para exportar");
             return;
@@ -192,17 +192,27 @@ export default function HistorialPedidosPage() {
             'NOTAS': order.notas || ''
         }));
 
-        const ws = XLSX.utils.json_to_sheet(data);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Pedidos");
+        const workbook = new ExcelJS.Workbook();
+        const worksheet = workbook.addWorksheet('Pedidos');
+        const widths = [12, 12, 12, 25, 15, 15, 40, 12, 15, 30];
 
-        const wscols = [
-            { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 25 }, { wch: 15 },
-            { wch: 15 }, { wch: 40 }, { wch: 12 }, { wch: 15 }, { wch: 30 }
-        ];
-        ws['!cols'] = wscols;
+        worksheet.columns = Object.keys(data[0]).map((header, index) => ({
+            header,
+            key: header,
+            width: widths[index] || 15,
+        }));
+        data.forEach(row => worksheet.addRow(row));
 
-        XLSX.writeFile(wb, `Reporte_Pedidos_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+        const buffer = await workbook.xlsx.writeBuffer();
+        const blob = new Blob([buffer], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Reporte_Pedidos_${format(new Date(), 'yyyy-MM-dd')}.xlsx`;
+        link.click();
+        URL.revokeObjectURL(url);
         toast.success("Excel generado correctamente");
     };
 
@@ -338,7 +348,7 @@ export default function HistorialPedidosPage() {
                         <table className="w-full text-left border-collapse">
                             <thead>
                                 <tr className="bg-gray-50/20 border-b border-gray-100">
-                                    <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest text-left">Cliente / MÈtodo</th>
+                                    <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest text-left">Cliente / M√©todo</th>
                                     <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest text-left">Items</th>
                                     <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest text-left">Fecha/Hora</th>
                                     <th className="px-6 py-4 text-[10px] font-black text-gray-400 uppercase tracking-widest text-left">ID Pedido</th>
@@ -476,7 +486,7 @@ export default function HistorialPedidosPage() {
                 <DialogContent className="max-w-2xl rounded-[2rem] border-none p-0 overflow-hidden bg-[#F8F9FA] shadow-2xl">
                     <DialogHeader className="hidden">
                         <DialogTitle>Detalles del Pedido</DialogTitle>
-                        <DialogDescription>Vista detallada de la informaciÛn del pedido y del cliente.</DialogDescription>
+                        <DialogDescription>Vista detallada de la informaci√≥n del pedido y del cliente.</DialogDescription>
                     </DialogHeader>
                     <div className="flex items-center gap-4 p-6 bg-white border-b border-gray-100">
                         <Button variant="ghost" size="icon" onClick={() => setShowViewModal(false)} className="rounded-full">
@@ -487,7 +497,7 @@ export default function HistorialPedidosPage() {
 
                     <div className="p-8 space-y-8 overflow-y-auto max-h-[80vh] no-scrollbar">
                         <div className="text-center space-y-1">
-                            <h2 className="text-2xl font-black text-[#FF6B00]">Burger Full</h2>
+                            <h2 className="text-2xl font-black text-[#FF6B00]">Veco's</h2>
                             <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">ID del Pedido: {selectedOrder?.numero_secuencial || selectedOrder?.id?.slice(0, 8).toUpperCase()}</p>
                             <p className="text-[11px] font-bold text-gray-400">Realizado: {selectedOrder ? format(new Date(selectedOrder.created_at), 'dd/MM/yyyy, HH:mm:ss') : ''}</p>
                         </div>
@@ -515,7 +525,7 @@ export default function HistorialPedidosPage() {
                                 </div>
                                 <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-50 space-y-3">
                                     <div className="flex justify-between items-center text-sm">
-                                        <span className="text-gray-400 font-bold">DirecciÛn:</span>
+                                        <span className="text-gray-400 font-bold">Direcci√≥n:</span>
                                         <span className="text-gray-900 font-black">{selectedOrder?.direccion || 'N/A'}</span>
                                     </div>
                                 </div>
@@ -581,7 +591,7 @@ export default function HistorialPedidosPage() {
                 <DialogContent className="max-w-xl rounded-[2rem] border-none p-0 overflow-hidden bg-[#F8F9FA] shadow-2xl">
                     <DialogHeader className="hidden">
                         <DialogTitle>Seguimiento a Pedido</DialogTitle>
-                        <DialogDescription>ActualizaciÛn del estado del flujo del pedido.</DialogDescription>
+                        <DialogDescription>Actualizaci√≥n del estado del flujo del pedido.</DialogDescription>
                     </DialogHeader>
                     <div className="flex items-center gap-4 p-6 bg-white border-b border-gray-100">
                         <Button variant="ghost" size="icon" onClick={() => setShowTrackingModal(false)} className="rounded-full">
@@ -654,10 +664,10 @@ export default function HistorialPedidosPage() {
                             <Trash2 className="w-10 h-10 text-red-500 animate-bounce" />
                         </div>
                         <AlertDialogTitle className="text-2xl font-black text-gray-900 mb-2">
-                            øBorrar pedido?
+                            ¬øBorrar pedido?
                         </AlertDialogTitle>
                         <AlertDialogDescription className="text-sm font-medium text-gray-500 leading-relaxed">
-                            Esta acciÛn no se puede deshacer. Se perder· toda la informaciÛn del pedido de forma permanente.
+                            Esta acci√≥n no se puede deshacer. Se perder√° toda la informaci√≥n del pedido de forma permanente.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter className="flex flex-col gap-3 mt-8 sm:flex-col">
@@ -665,7 +675,7 @@ export default function HistorialPedidosPage() {
                             onClick={handleDeleteOrder}
                             className="w-full h-14 rounded-2xl bg-red-600 text-white font-black text-xs tracking-widest hover:bg-red-700 hover:scale-[1.02] active:scale-95 transition-all shadow-lg shadow-red-200"
                         >
-                            SÕ, BORRAR PEDIDO
+                            S√ç, BORRAR PEDIDO
                         </AlertDialogAction>
                         <AlertDialogCancel className="w-full h-14 rounded-2xl border-2 border-gray-100 font-black text-xs tracking-widest hover:bg-gray-50 transition-all">
                             CANCELAR

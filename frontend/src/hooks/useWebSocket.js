@@ -6,9 +6,7 @@ const getBackendWsUrl = (negocioId) => {
       (import.meta.env.VITE_API_URL ||
         import.meta.env.VITE_BACKEND_URL ||
         import.meta.env.REACT_APP_BACKEND_URL)) ||
-    (typeof window !== 'undefined' && window.location.hostname === 'vecosapp-1.onrender.com'
-      ? 'https://vecosapp.onrender.com/api'
-      : '');
+    '';
 
   let baseUrl = '';
   if (envUrl && envUrl.startsWith('http')) {
@@ -25,12 +23,9 @@ const getBackendWsUrl = (negocioId) => {
 };
 
 /**
- * useWebSocket — connects to one or more negocio WebSocket channels.
+ * useWebSocket — conecta al canal WebSocket del negocio.
  *
- * @param {string | string[]} negocioIds - A single ID or an array of IDs (for super admin multi-branch).
- *
- * For the super admin, pass all child sede IDs plus the parent ID so that
- * any order event from any branch triggers a kitchen refresh.
+ * @param {string | string[]} negocioIds - ID del negocio (o varios IDs).
  */
 export const useWebSocket = (negocioIds) => {
   const [isConnected, setIsConnected] = useState(false);

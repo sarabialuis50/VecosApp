@@ -8,7 +8,7 @@ import TrialLockedOverlay from "@/components/TrialLockedOverlay";
 import CookieBanner from "@/components/CookieBanner";
 
 // Pages
-import DemoRestaurante from './pages/public/DemoRestaurante';
+import MenuPage from './pages/public/MenuPage';
 import LandingPage from "@/pages/LandingPage";
 import PresentationPage from "@/pages/PresentationPage";
 import PresentationPrintPage from "@/pages/PresentationPrintPage";
@@ -37,7 +37,6 @@ import ConfiguracionPage from "@/pages/dashboard/ConfiguracionPage";
 import InventarioPage from "@/pages/dashboard/InventarioPage";
 import BusinessHomePage from "@/pages/public/BusinessHomePage";
 import CustomerDetailsPage from "@/pages/dashboard/CustomerDetailsPage";
-import EditCustomerPage from "@/pages/dashboard/EditCustomerPage";
 import CustomerHistoryPage from "@/pages/dashboard/CustomerHistoryPage";
 import MenuPublico from "@/pages/public/MenuPublico";
 import MisPedidos from "@/pages/public/MisPedidos";
@@ -100,8 +99,8 @@ function AppRoutes() {
       <Route path="/reset-password" element={<AuthRoute><ResetPasswordPage /></AuthRoute>} />
 
       {/* Public Customer Menu (Clean single-business URLs) */}
-      <Route path="/menu" element={<DemoRestaurante />} />
-      <Route path="/mesa/:mesa" element={<DemoRestaurante />} />
+      <Route path="/menu" element={<MenuPage />} />
+      <Route path="/mesa/:mesa" element={<MenuPage />} />
       <Route path="/mi-cuenta" element={<CartProvider><ClientProfilePage /></CartProvider>} />
       <Route path="/mi-cuenta/editar" element={<CartProvider><ClientEditProfilePage /></CartProvider>} />
       <Route path="/mi-cuenta/pedidos" element={<CartProvider><ClientOrdersPage /></CartProvider>} />
@@ -120,7 +119,6 @@ function AppRoutes() {
       <Route path="/clientes" element={<ProtectedRoute><CustomersPage /></ProtectedRoute>} />
       <Route path="/clientes/todos" element={<ProtectedRoute><AllCustomersPage /></ProtectedRoute>} />
       <Route path="/clientes/:customerId" element={<ProtectedRoute><CustomerDetailsPage /></ProtectedRoute>} />
-      <Route path="/clientes/:customerId/editar" element={<ProtectedRoute><EditCustomerPage /></ProtectedRoute>} />
       <Route path="/clientes/:customerId/historial" element={<ProtectedRoute><CustomerHistoryPage /></ProtectedRoute>} />
       <Route path="/empleados" element={<ProtectedRoute><EmpleadosPage /></ProtectedRoute>} />
       <Route path="/fidelidad" element={<ProtectedRoute><FidelidadPage /></ProtectedRoute>} />
@@ -131,17 +129,11 @@ function AppRoutes() {
       <Route path="/configuracion" element={<ProtectedRoute><ConfiguracionPage /></ProtectedRoute>} />
       <Route path="/inventario" element={<ProtectedRoute><InventarioPage /></ProtectedRoute>} />
 
-      {/* Redirecciones automáticas desde rutas antiguas con /demo-restaurante o /undefined */}
       <Route path="/undefined" element={<Navigate to="/menu" replace />} />
       <Route path="/undefined/menu" element={<Navigate to="/menu" replace />} />
       <Route path="/undefined/mi-cuenta" element={<Navigate to="/mi-cuenta" replace />} />
       <Route path="/undefined/mi-cuenta/*" element={<Navigate to="/mi-cuenta" replace />} />
       <Route path="/undefined/*" element={<Navigate to="/menu" replace />} />
-      <Route path="/demo" element={<Navigate to="/menu" replace />} />
-      <Route path="/demo-restaurante" element={<Navigate to="/menu" replace />} />
-      <Route path="/demo-restaurante/menu" element={<Navigate to="/menu" replace />} />
-      <Route path="/demo-restaurante/mi-cuenta" element={<Navigate to="/mi-cuenta" replace />} />
-      <Route path="/demo-negocio" element={<Navigate to="/menu" replace />} />
       <Route path="/dashboard/:slug" element={<Navigate to="/dashboard" replace />} />
       <Route path="/dashboard/:slug/pedidos" element={<Navigate to="/pedidos" replace />} />
       <Route path="/dashboard/:slug/pedidos/historial" element={<Navigate to="/pedidos/historial" replace />} />
@@ -161,7 +153,6 @@ function AppRoutes() {
       <Route path="/dashboard/:slug/perfil" element={<Navigate to="/perfil" replace />} />
       <Route path="/dashboard/:slug/configuracion" element={<Navigate to="/configuracion" replace />} />
       <Route path="/dashboard/:slug/inventario" element={<Navigate to="/inventario" replace />} />
-      <Route path="/dashboard/:slug/catalogo-maestro" element={<Navigate to="/inventario" replace />} />
 
       {/* Waiter App */}
       <Route path="/mesero" element={<MeseroApp />} />

@@ -163,7 +163,7 @@ export default function LegalPage() {
                             <section>
                                 <h2 className="text-xl font-black text-[#111814] mb-4">CANAL DE CONTACTO</h2>
                                 <p>
-                                    Cualquier consulta sobre el uso de Cookies en nuestra plataforma puede dirigirse al correo: <span className="text-[#C86414] font-bold">contacto@fogonmesa.com</span>
+                                    Cualquier consulta sobre el uso de Cookies en nuestra plataforma puede dirigirse al soporte oficial en la plataforma.
                                 </p>
                             </section>
 
@@ -238,7 +238,7 @@ export default function LegalPage() {
                             <section>
                                 <h2 className="text-xl font-black text-[#111814] mb-4">VI. Procedimientos para Consultas y Reclamos</h2>
                                 <p>
-                                    Para cualquier solicitud relacionada con sus datos, puede escribirnos a <span className="text-[#C86414] font-bold">contacto@fogonmesa.com</span>.
+                                    Para cualquier solicitud relacionada con sus datos, puede escribirnos a través del soporte oficial en la plataforma.
                                     Las consultas serán atendidas en un plazo máximo de diez (10) días hábiles, y los reclamos en quince (15) días hábiles, conforme a lo estipulado por la ley colombiana.
                                 </p>
                             </section>
@@ -300,7 +300,7 @@ export default function LegalPage() {
                             <h2 className="text-xl font-black text-[#111814] mt-10">4. Canales de Atención</h2>
                             <p>Para ejercer sus derechos de "Habeas Data", Veco's Restaurante dispone de los siguientes medios:</p>
                             <ul className="list-disc pl-6 space-y-2">
-                                <li><strong>Atención Electrónica:</strong> A través del soporte oficial en la plataforma o al correo <span className="text-[#C86414] font-bold">contacto@fogonmesa.com</span>.</li>
+                                <li><strong>Atención Electrónica:</strong> A través del soporte oficial en la plataforma.</li>
                                 <li><strong>SIC Facilita:</strong> El titular puede acudir al canal dispuesto por la Superintendencia de Industria y Comercio.</li>
                             </ul>
                         </div>
@@ -315,8 +315,8 @@ export default function LegalPage() {
             <nav className="bg-white border-b px-4 py-4 flex items-center justify-between sticky top-0 z-50">
                 <Link to="/" className="flex items-center gap-2">
                     <span className="font-heading font-black text-xl tracking-tight">
-                        <span className="text-[#C86414]">Fogón</span>
-                        <span className="text-[#181615]"> & Mesa</span>
+                        <span className="text-[#C86414]">Veco's</span>
+                        <span className="text-[#181615]"> Restaurante</span>
                     </span>
                 </Link>
                 <div className="flex items-center gap-4">
@@ -372,7 +372,7 @@ export default function LegalPage() {
             <footer className="bg-white border-t mt-20 py-12">
                 <div className="max-w-7xl mx-auto px-4">
                     <p className="text-sm font-bold text-gray-400 uppercase tracking-widest text-center">
-                        © 2026 FOGÓN & MESA - TODOS LOS DERECHOS RESERVADOS
+                        © 2026 VECO'S - TODOS LOS DERECHOS RESERVADOS
                     </p>
                 </div>
             </footer>

@@ -26,13 +26,12 @@ class ClienteUpdate(BaseModel):
     security_answer: Optional[str] = None
 
 class Cliente(ClienteBase):
+    """Datos públicos del cliente. Nunca incluye PIN ni respuesta de seguridad."""
     model_config = ConfigDict(extra="ignore")
     id: str = Field(default_factory=generate_id)
-    pin: Optional[str] = None
     recovery_method: Optional[str] = None
     pin_hint: Optional[str] = None
     security_question: Optional[str] = None
-    security_answer: Optional[str] = None
     created_at: datetime = Field(default_factory=get_utc_now)
     updated_at: Optional[datetime] = None
 

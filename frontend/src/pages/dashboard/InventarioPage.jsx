@@ -22,7 +22,7 @@ const UNIT_OPTIONS = [
   { value: 'paquetes', label: 'Paquetes' },
 ];
 
-const getLocalKey = (slug) => `fogon_mesa_inventory_${slug || 'demo-restaurante'}`;
+const getLocalKey = (slug) => `vecos_inventory_${slug || 'vecos'}`;
 
 const loadLocalInventory = (slug) => {
   try {
@@ -106,7 +106,6 @@ function IngredientFormModal({ open, onClose, editingItem, slug, api, onSaved, l
       } else {
         const newItem = {
           id: `inv-${Date.now()}`,
-          sede_id: slug || 'demo-restaurante',
           global_ingredient_id: `ing-${Date.now()}`,
           nombre: cleanName,
           unidad_medida: unidadMedida,
@@ -130,7 +129,7 @@ function IngredientFormModal({ open, onClose, editingItem, slug, api, onSaved, l
 
     try {
       if (isEditing) {
-        await api().put(`/catalog/sedes/${slug}/inventory/${editingItem.id}`, {
+        await api().put(`/inventory/${editingItem.id}`, {
           nombre: cleanName,
           unidad_medida: unidadMedida,
           stock_minimo: parsedMin,
@@ -138,7 +137,7 @@ function IngredientFormModal({ open, onClose, editingItem, slug, api, onSaved, l
         });
         toast.success('Ingrediente actualizado');
       } else {
-        await api().post(`/catalog/sedes/${slug}/inventory`, {
+        await api().post(`/inventory`, {
           nombre: cleanName,
           unidad_medida: unidadMedida,
           stock_actual: parsedStock,
@@ -315,7 +314,7 @@ function IngredientFormModal({ open, onClose, editingItem, slug, api, onSaved, l
 }
 
 // ─── Adjust Stock Modal ───────────────────────────────────────────────────────
-function AdjustStockModal({ open, onClose, ingredient, sedeId, slug, api, onSaved, localMode, inventory, setInventory }) {
+function AdjustStockModal({ open, onClose, ingredient, slug, api, onSaved, localMode, inventory, setInventory }) {
   const [tipo, setTipo] = useState('entrada'); // entrada | ajuste | merma
   const [cantidad, setCantidad] = useState('');
   const [notas, setNotas] = useState('');
@@ -361,8 +360,7 @@ function AdjustStockModal({ open, onClose, ingredient, sedeId, slug, api, onSave
         tipo === 'ajuste'
           ? qtyNum - Number(ingredient.stock_actual || 0)
           : delta;
-      await api().post(`/catalog/sedes/inventory/transaction`, {
-        sede_id: sedeId || ingredient.sede_id,
+      await api().post(`/inventory/transaction`, {
         global_ingredient_id: ingredient.global_ingredient_id,
         tipo,
         cantidad: txCantidad,
@@ -461,18 +459,16 @@ export default function InventarioPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [adjustModal, setAdjustModal] = useState({ open: false, ingredient: null });
   const [formModal, setFormModal] = useState({ open: false, editingItem: null });
-  const [sedeId, setSedeId] = useState(null);
 
   const businessName = user?.nombre || "Veco's Restaurante";
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const invRes = await api().get(`/catalog/sedes/${slug}/inventory`);
+      const invRes = await api().get(`/inventory`);
       const serverItems = invRes.data || [];
       setInventory(serverItems);
       setLocalMode(false);
-      if (serverItems[0]?.sede_id) setSedeId(serverItems[0].sede_id);
     } catch (err) {
       console.warn('Inventory API unavailable, using local storage mode:', err);
       setLocalMode(true);
@@ -511,7 +507,7 @@ export default function InventarioPage() {
     }
 
     try {
-      await api().delete(`/catalog/sedes/${slug}/inventory/${item.id}`);
+      await api().delete(`/inventory/${item.id}`);
       toast.success(`"${item.nombre}" eliminado`);
       await loadData();
     } catch (err) {
@@ -771,7 +767,6 @@ export default function InventarioPage() {
         open={adjustModal.open}
         onClose={() => setAdjustModal({ open: false, ingredient: null })}
         ingredient={adjustModal.ingredient}
-        sedeId={sedeId}
         slug={slug}
         api={api}
         onSaved={loadData}

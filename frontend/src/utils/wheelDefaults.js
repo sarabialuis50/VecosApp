@@ -117,8 +117,8 @@ export const DEFAULT_WHEEL_CONFIG = {
 };
 
 export const WHEEL_STORAGE_KEYS = {
-  CONFIG: 'fogon_mesa_wheel_config',
-  HISTORY: 'fogon_mesa_wheel_history',
+  CONFIG: 'vecos_wheel_config',
+  HISTORY: 'vecos_wheel_history',
 };
 
 export function loadWheelConfigLocal() {
@@ -231,7 +231,7 @@ export function pickWeightedSegment(segments, todayHistory = [], excludeTypes = 
   return { segment: last.seg, index: last.index };
 }
 
-export const PENDING_COUPON_KEY = 'fogon_mesa_pending_coupon';
+export const PENDING_COUPON_KEY = 'vecos_pending_coupon';
 
 export function normalizePrizeLabel(label) {
   if (!label) return 'Premio Ruleta';

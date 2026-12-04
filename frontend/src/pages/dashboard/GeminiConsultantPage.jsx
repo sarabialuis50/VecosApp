@@ -369,7 +369,7 @@ export default function GeminiConsultantPage() {
                         </div>
                     </Card>
 
-                    {/* Right Side: Menu.IA Insights */}
+                    {/* Right Side: Veco's Insights */}
                     <Card className="flex flex-col bg-white border-2 border-[#22C55E] shadow-2xl rounded-[2.5rem] overflow-hidden relative h-[600px] lg:h-full">
                         {/* Subtle Premium Glow Effect */}
                         <div className="absolute top-0 right-0 w-80 h-80 bg-[#4ADE80]/10 rounded-full blur-[100px] -mr-40 -mt-40 opacity-50" />

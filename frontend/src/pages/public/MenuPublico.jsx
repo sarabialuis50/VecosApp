@@ -141,7 +141,7 @@ const MenuContent = () => {
   const { slug, mesa } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { items, addItem, updateQuantity, clearCart, total, itemCount, customerInfo, setCustomerInfo, checkAndSetSede } = useCart();
+  const { items, addItem, updateQuantity, clearCart, total, itemCount, customerInfo, setCustomerInfo } = useCart();
 
   const [business, setBusiness] = useState(null);
   const [scheduleData, setScheduleData] = useState(null);
@@ -206,12 +206,6 @@ const MenuContent = () => {
   };
 
   useEffect(() => {
-    if (slug === 'demo-restaurante') {
-      navigate('/demo-restaurante', { replace: true });
-      return;
-    }
-    // Register this branch in the cart context — clears cart if user switched branches
-    if (slug) checkAndSetSede(slug);
     fetchData();
   }, [slug, mesa]);
 
@@ -279,27 +273,23 @@ const MenuContent = () => {
       // Map and filter available products
       const productsData = Array.isArray(productsRes.data) ? productsRes.data : [];
       const mappedProducts = productsData.map(p => {
-        const nombreNormalizado = p.name || p.nombre || "";
-        const lowerName = nombreNormalizado.toLowerCase();
-
         return {
           ...p,
-          nombre: nombreNormalizado,
+          nombre: p.name || p.nombre || "",
           descripcion: p.description || p.descripcion,
           precio: p.base_price ?? p.precio ?? 0,
           imagen: p.image_url || p.imagen,
           categoria: p.category || p.categoria,
           disponible: p.available ?? p.disponible,
           destacado: p.is_recommended ?? p.destacado,
-          // DEMO: Inyectamos datos nutricionales IA si no existen para la prueba visual
-          nutri_kcal: p.nutri_kcal || (lowerName.includes('hamburguesa') ? 850 : lowerName.includes('paisa') ? 1150 : lowerName.includes('salada') ? 320 : lowerName.includes('salmón') ? 540 : null),
-          nutri_proteina: p.nutri_proteina || (lowerName.includes('hamburguesa') ? '32g' : lowerName.includes('paisa') ? '45g' : lowerName.includes('salada') ? '12g' : lowerName.includes('salmón') ? '38g' : null),
-          nutri_carbohidratos: p.nutri_carbohidratos || (lowerName.includes('hamburguesa') ? '48g' : lowerName.includes('paisa') ? '110g' : lowerName.includes('salada') ? '15g' : lowerName.includes('salmón') ? '12g' : null),
-          nutri_grasa: p.nutri_grasa || (lowerName.includes('hamburguesa') ? '38g' : lowerName.includes('paisa') ? '58g' : lowerName.includes('salada') ? '18g' : lowerName.includes('salmón') ? '22g' : null),
-          is_vegan: false,
-          is_vegetarian: false,
-          is_gluten_free: false,
-          is_spicy: false
+          nutri_kcal: p.nutri_kcal ?? null,
+          nutri_proteina: p.nutri_proteina ?? null,
+          nutri_carbohidratos: p.nutri_carbohidratos ?? null,
+          nutri_grasa: p.nutri_grasa ?? null,
+          is_vegan: p.is_vegan ?? false,
+          is_vegetarian: p.is_vegetarian ?? false,
+          is_gluten_free: p.is_gluten_free ?? false,
+          is_spicy: p.is_spicy ?? false
         };
       });
 
@@ -814,12 +804,12 @@ const MenuContent = () => {
             <Link to={`/${slug}`} className="flex items-center gap-3 group">
               <div className="size-10 rounded-xl overflow-hidden bg-slate-800 border border-slate-700 shrink-0">
                 <img
-                  src={business.logo_url || `https://ui-avatars.com/api/?name=${business.nombre || 'Burger Full'}&background=22C55E&color=fff&bold=true`}
+                  src={business.logo_url || `https://ui-avatars.com/api/?name=${business.nombre || "Veco's"}&background=22C55E&color=fff&bold=true`}
                   alt={business.nombre || 'Logo'}
                   className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
                   onError={(e) => {
                     e.target.onerror = null;
-                    e.target.src = `https://ui-avatars.com/api/?name=${business.nombre || 'Burger Full'}&background=22C55E&color=fff&bold=true`;
+                    e.target.src = `https://ui-avatars.com/api/?name=${business.nombre || "Veco's"}&background=22C55E&color=fff&bold=true`;
                   }}
                 />
               </div>
@@ -1575,7 +1565,7 @@ const MenuContent = () => {
                           <Award className="w-5 h-5" />
                         </div>
                         <div>
-                          <span className="font-black text-sm text-[#111814] block">Tus Puntos Burger Full</span>
+                          <span className="font-black text-sm text-[#111814] block">Tus Puntos Veco's</span>
                           <span className="text-xs font-bold text-[#22C55E]">{customerPoints.puntos_disponibles.toLocaleString()} disponibles</span>
                         </div>
                       </div>

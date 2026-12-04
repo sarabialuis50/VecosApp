@@ -1,102 +1,77 @@
-# 🍽️ Menu.IA - Sistema de Gestión para Negocios
+# Veco's
 
-Menu.IA es una plataforma integral diseñada para modernizar la operación de restaurantes, cafeterías y negocios gastronómicos. Permite gestionar pedidos, mesas, inventario y fidelizar clientes de forma eficiente y en tiempo real.
+Aplicación PWA de un solo local para gestionar el menú, los pedidos, la cocina y la fidelización de **Veco's**.
 
-## 🚀 Estado del Proyecto: Migración a Supabase Completada
+## Stack
 
-El proyecto ha sido recientemente migrado de MongoDB a **Supabase**, consolidando el backend en una infraestructura relacional potente con capacidades de tiempo real nativas y una administración de datos más robusta.
+| Capa | Tecnología |
+|------|------------|
+| Backend | FastAPI (Python 3.10+) |
+| Base de datos | Supabase (PostgreSQL) |
+| Frontend | React + Vite + Tailwind CSS |
+| Tiempo real | WebSockets |
+| WhatsApp | Twilio y/o puente Baileys (QR) |
+| IA | OpenAI / DeepSeek |
+| Pagos | MercadoPago |
 
----
+## Estructura
 
-## ✨ Características Principales
-
-- **🔐 Autenticación Multi-nivel:** Registro y acceso seguro para Dueños de Negocios y Empleados (Meseros, Cocina).
-- **📋 Gestión de Productos:** CRUD completo de menú con categorías y control de disponibilidad.
-- **🪑 Control de Mesas:** Gestión de estados de mesa (Libre, Ocupada, Pendiente) y generación de códigos QR.
-- **⚡ Pedidos en Tiempo Real:** Comunicación instantánea entre sala y cocina mediante WebSockets.
-- **🎁 Programa de Fidelización:** Sistema de puntos para clientes basado en compras, con capacidad de canje por descuentos.
-- **📊 Analíticas de Negocio:** Panel visual con ventas diarias, pedidos activos y estadísticas de los últimos 7 días.
-
----
-
-## 🛠️ Stack Tecnológico
-
-### Backend
-- **Framework:** FastAPI (Python)
-- **Base de Datos:** Supabase (PostgreSQL)
-- **Autenticación:** JWT (PyJWT) + Bcrypt para hashing.
-- **Real-time:** WebSockets.
-
-### Frontend
-- **Framework:** React.js
-- **Estilos:** Tailwind CSS
-- **Componentes UI:** Radix UI / Shadcn UI
-- **Iconografía:** Lucide React
-
----
-
-## ⚙️ Configuración del Entorno
-
-### Requisitos Previos
-- Python 3.10+
-- Node.js & npm (para el frontend)
-- Una cuenta en [Supabase](https://supabase.com)
-
-### Variables de Entorno (.env)
-
-Configura los siguientes archivos `.env` en sus respectivas carpetas:
-
-#### Backend (`/backend/.env`)
-```env
-SUPABASE_URL=tu_url_de_supabase
-SUPABASE_KEY=tu_anon_public_key
-SUPABASE_SERVICE_ROLE_KEY=tu_service_role_key (crítico para el backend)
-JWT_SECRET=tu_secreto_para_tokens
-PORT=8000
+```
+backend/                 API FastAPI, modelos y lógica de negocio
+backend/sql/migrations/  Migraciones SQL de Supabase
+backend/tests/           Pruebas automatizadas
+frontend/                PWA React
+whatsapp-bridge/         Puente local de WhatsApp por QR
 ```
 
----
+## Configuración
 
-## 🏁 Instalación y Ejecución
+1. Copia los ejemplos de entorno:
 
-### 1. Clonar el repositorio
-```bash
-git clone <url-del-repositorio>
-cd MenuPro
-```
+   ```bash
+   cp backend/.env.example backend/.env
+   cp frontend/.env.example frontend/.env
+   ```
 
-### 2. Configurar el Backend
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate  # En Windows: venv\Scripts\activate
-pip install -r requirements.txt
-python server.py
-```
+2. Completa `backend/.env` (Supabase, `JWT_SECRET`, IA, WhatsApp y pagos).
+   `JWT_SECRET` es obligatorio: el backend no arranca sin él.
 
-### 3. Configurar el Frontend
-```bash
-cd frontend
-npm install
-npm run dev
-```
+3. Instala y ejecuta:
 
----
+   ```bash
+   # Backend
+   cd backend
+   python -m venv venv
+   venv\Scripts\activate
+   pip install -r requirements.txt
+   uvicorn server:app --reload
 
-## 📱 Uso de la Aplicación
+   # Frontend
+   cd frontend
+   npm install
+   npm run dev
+   ```
 
-1. **Registro:** El dueño registra su negocio y obtiene un slug único (ej: `menuia.co/mi-restaurante`).
-2. **Configuración:** Carga productos, categorías y crea las mesas del local.
-3. **Operación:** 
-   - Los meseros inician sesión con su PIN.
-   - Los pedidos se crean asociados a una mesa.
-   - La cocina recibe notificaciones automáticas vía WebSocket.
-4. **Fidelización:** Al cerrar un pedido, el cliente (identificado por su teléfono) acumula puntos automáticamente.
+## Variables importantes
 
----
+| Variable | Dónde | Uso |
+|----------|-------|-----|
+| `JWT_SECRET` | backend | Firma de tokens. Obligatoria. |
+| `SUPABASE_SERVICE_ROLE_KEY` | backend | Acceso a la base. Nunca en el frontend. |
+| `FRONTEND_URL` | backend | Dominio público del frontend. En producción: `https://vecosapp-1.onrender.com`. |
+| `CORS_ORIGINS` | backend | Orígenes permitidos, separados por coma. |
+| `SUPPORT_EMAIL` | backend | Correo de respaldo para MercadoPago (opcional). |
+| `TWILIO_AUTH_TOKEN` | backend | Valida la firma del webhook de Twilio. |
+| `WHATSAPP_BRIDGE_TOKEN` | backend + bridge | Autentica el puente de WhatsApp. |
+| `MP_WEBHOOK_SECRET` | backend | Valida la firma del webhook de MercadoPago. |
 
-## 📄 Licencia
-Este proyecto es de uso privado para Menu.IA.
+## Seguridad
 
----
-*Desarrollado con ❤️ por el equipo de Menu.IA.*
+- No subas archivos `.env` ni claves al repositorio.
+- Si una clave se filtró, **rótala** en el proveedor y purga el historial de git.
+- Los webhooks de Twilio y MercadoPago validan firma cuando el secreto está configurado.
+- Los endpoints de autenticación y OTP tienen rate limiting.
+
+## Licencia
+
+Uso privado de Veco's.

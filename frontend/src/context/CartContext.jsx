@@ -1,18 +1,16 @@
 import { createContext, useContext, useState, useCallback, useEffect } from 'react';
-import { toast } from 'sonner';
-
 const CartContext = createContext(null);
 
-const CART_STORAGE_KEY = 'menuia_cart';
+const CART_STORAGE_KEY = 'vecos_cart';
 
 // Helper to read from localStorage safely
 function readCartFromStorage() {
   try {
     const raw = localStorage.getItem(CART_STORAGE_KEY);
-    if (!raw) return { sedeSlug: null, items: [], customerInfo: { nombre: '', telefono: '' } };
+    if (!raw) return { items: [], customerInfo: { nombre: '', telefono: '' } };
     return JSON.parse(raw);
   } catch {
-    return { sedeSlug: null, items: [], customerInfo: { nombre: '', telefono: '' } };
+    return { items: [], customerInfo: { nombre: '', telefono: '' } };
   }
 }
 
@@ -36,7 +34,6 @@ export const useCart = () => {
 export const CartProvider = ({ children }) => {
   // Initialize state from localStorage on first render
   const stored = readCartFromStorage();
-  const [sedeSlug, setSedeSlug] = useState(stored.sedeSlug || null);
   const [items, setItems] = useState(stored.items || []);
   const [customerInfo, setCustomerInfo] = useState(
     stored.customerInfo || { nombre: '', telefono: '' }
@@ -44,24 +41,8 @@ export const CartProvider = ({ children }) => {
 
   // Sync every state change to localStorage
   useEffect(() => {
-    writeCartToStorage({ sedeSlug, items, customerInfo });
-  }, [sedeSlug, items, customerInfo]);
-
-  /**
-   * Called whenever the user visits a menu page for a specific sede.
-   * If the slug changes, the cart is cleared to prevent cross-branch orders.
-   */
-  const checkAndSetSede = useCallback((newSlug) => {
-    setSedeSlug((prev) => {
-      if (prev && prev !== newSlug) {
-        // User switched to a different branch — clear the cart
-        setItems([]);
-        setCustomerInfo({ nombre: '', telefono: '' });
-        toast.info('Tu carrito fue vaciado al cambiar de sede.', { duration: 3000 });
-      }
-      return newSlug;
-    });
-  }, []);
+    writeCartToStorage({ items, customerInfo });
+  }, [items, customerInfo]);
 
   const addItem = useCallback((product, quantity = 1, notas = '', selectedModifiers = []) => {
     // Helper to compare arrays ignoring order
@@ -167,7 +148,6 @@ export const CartProvider = ({ children }) => {
   const clearCart = useCallback(() => {
     setItems([]);
     setCustomerInfo({ nombre: '', telefono: '' });
-    // Keep sedeSlug so UX is smooth (no sede switch notification on manual clear)
   }, []);
 
   const total = items.reduce((sum, item) => sum + (item.cantidad * item.precio_unitario), 0);
@@ -175,10 +155,6 @@ export const CartProvider = ({ children }) => {
 
   return (
     <CartContext.Provider value={{
-      // Sede context
-      sedeSlug,
-      checkAndSetSede,
-      // Cart state
       items,
       customerInfo,
       setCustomerInfo,

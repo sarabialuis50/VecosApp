@@ -16,7 +16,7 @@ import {
     Copy, Clock
 } from 'lucide-react';
 import RuletaPremiosModal from '@/components/RuletaPremiosModal';
-import { getCouponsForUser, getWelcomePoints, PENDING_COUPON_KEY } from '@/utils/wheelDefaults';
+import { getCouponsForUser, PENDING_COUPON_KEY } from '@/utils/wheelDefaults';
 
 const RAW_API =
     (import.meta.env &&
@@ -27,8 +27,6 @@ const RAW_API =
         ? 'https://vecosapp.onrender.com/api'
         : '');
 const API_BASE = RAW_API ? (RAW_API.endsWith('/api') ? RAW_API : `${RAW_API.replace(/\/+$/, '')}/api`) : '/api';
-
-const DEFAULT_DEMO_ADDRESSES = [];
 
 const DEFAULT_NOTIFICATIONS = [];
 import {
@@ -43,28 +41,8 @@ export default function ClientProfilePage() {
     const { slug = 'vecos' } = useParams();
     const navigate = useNavigate();
 
-    // Auth State (purgar sesiones de prueba antiguas)
-    const [token, setToken] = useState(() => {
-        const stored = localStorage.getItem('client_token');
-        if (stored === 'universal-client-token') {
-            localStorage.removeItem('client_token');
-            return null;
-        }
-        if (stored) return stored;
-        try {
-            const savedProfile = localStorage.getItem('universal_client_profile');
-            if (savedProfile) {
-                const parsed = JSON.parse(savedProfile);
-                const clean = String(parsed.telefono || '').replace(/\D/g, '').slice(-10);
-                if (clean) {
-                    const autoToken = `vecos-client-session:${clean}`;
-                    localStorage.setItem('client_token', autoToken);
-                    return autoToken;
-                }
-            }
-        } catch {}
-        return null;
-    });
+    // Auth State
+    const [token, setToken] = useState(() => localStorage.getItem('client_token'));
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
     const [authStep, setAuthStep] = useState('phone'); // phone, otp, pin
@@ -243,15 +221,7 @@ export default function ClientProfilePage() {
     }, [token, user, slug]);
 
     async function fetchBusiness() {
-        const localLogo = localStorage.getItem('fogon_mesa_logo') || '/images/vecos-logo.jpg';
-        if (token && token.startsWith('vecos-client-session:')) {
-            setBusiness({
-                nombre: "Veco's Restaurante",
-                slug: slug || 'vecos',
-                logo_url: localLogo,
-            });
-            return;
-        }
+        const localLogo = localStorage.getItem('vecos_logo') || '/images/vecos-logo.jpg';
         try {
             const res = await axios.get(`/api/business/${slug}`);
             if (res.data && typeof res.data === 'object' && res.data.nombre) {
@@ -266,53 +236,6 @@ export default function ClientProfilePage() {
 
     async function fetchProfile() {
         if (!token) return;
-        if (token.startsWith('vecos-client-session:')) {
-            const last10 = token.replace('vecos-client-session:', '');
-            let customers = [];
-            let allOrders = [];
-            let savedAddresses = [];
-            try {
-                customers = JSON.parse(localStorage.getItem('vecos_customers') || '[]');
-                allOrders = JSON.parse(localStorage.getItem('vecos_orders') || '[]');
-                savedAddresses = JSON.parse(localStorage.getItem(`vecos_client_addresses_${last10}`) || '[]');
-            } catch {}
-
-            const match = (Array.isArray(customers) ? customers : []).find((c) => {
-                const d = String(c.telefono || c.phone || '').replace(/\D/g, '');
-                return d.slice(-10) === last10;
-            });
-
-            const myOrders = (Array.isArray(allOrders) ? allOrders : []).filter((o) => {
-                const d = String(o.cliente_telefono || '').replace(/\D/g, '');
-                return d.slice(-10) === last10;
-            });
-
-            const storedPts = Number(localStorage.getItem(`fogon_mesa_pts_${last10}`) || 0);
-            let profilePts = 0;
-            let savedName = '';
-            try {
-                const prof = JSON.parse(localStorage.getItem('universal_client_profile') || '{}');
-                profilePts = Number(prof.puntos || 0);
-                savedName = prof.nombre || '';
-            } catch {}
-            const customerPts = Math.max(Number(match?.puntos_totales ?? match?.puntos ?? 0), storedPts, profilePts);
-
-            setUser({
-                id: match?.id || `cli-${last10}`,
-                nombre: savedName || match?.nombre || match?.name || `Cliente ${last10.slice(-4)}`,
-                telefono: match?.telefono || last10,
-                email: match?.email || '',
-                avatar_url: match?.avatar_url || '',
-                recovery_method: match?.recovery_method || 'hint',
-                pin_hint: match?.pin_hint || '',
-                security_question: match?.security_question || '',
-            });
-            setLoyalty({ puntos: customerPts, activo: true });
-            setAddresses(Array.isArray(savedAddresses) ? savedAddresses : []);
-            setOrders(myOrders);
-            setLoading(false);
-            return;
-        }
         setLoading(true);
         try {
             const api = axios.create({
@@ -426,82 +349,6 @@ export default function ClientProfilePage() {
             setLoading(false);
             toast.success("¡Bienvenido!");
         } catch (error) {
-            const status = error.response?.status;
-            const isBackendUnavailable =
-                Boolean(error.isStaticFallback) || !error.response || status === 404 || status === 405 || status >= 500;
-
-            if (isBackendUnavailable) {
-                const last10 = digits.slice(-10);
-                const defaultPin = last10.slice(-4);
-                let savedPins = {};
-                try {
-                    savedPins = JSON.parse(localStorage.getItem('vecos_client_pins') || '{}');
-                } catch {}
-                const expectedPin = savedPins[last10] || defaultPin;
-
-                if (String(pin).trim() !== String(expectedPin)) {
-                    toast.error(
-                        savedPins[last10]
-                            ? "PIN incorrecto. Verifica tu clave e intenta nuevamente."
-                            : "PIN incorrecto. Si es tu primera vez, usa los últimos 4 dígitos de tu celular."
-                    );
-                    return;
-                }
-
-                // Registrar o cargar cliente real en vecos_customers
-                let customers = [];
-                try {
-                    customers = JSON.parse(localStorage.getItem('vecos_customers') || '[]');
-                    if (!Array.isArray(customers)) customers = [];
-                } catch {
-                    customers = [];
-                }
-
-                let existing = customers.find((c) => {
-                    const d = String(c.telefono || c.phone || '').replace(/\D/g, '');
-                    return d.slice(-10) === last10;
-                });
-
-                let isNewCustomer = false;
-                if (!existing) {
-                    isNewCustomer = true;
-                    const welcomePts = getWelcomePoints();
-                    existing = {
-                        id: `cli-${last10}`,
-                        nombre: `Cliente ${last10.slice(-4)}`,
-                        name: `Cliente ${last10.slice(-4)}`,
-                        telefono: last10,
-                        phone: last10,
-                        email: '',
-                        puntos: welcomePts,
-                        puntos_disponibles: welcomePts,
-                        puntos_totales: welcomePts,
-                        total_gastado: 0,
-                        pedidos_count: 0,
-                        created_at: new Date().toISOString(),
-                    };
-                    customers.unshift(existing);
-                    try {
-                        localStorage.setItem(`fogon_mesa_pts_${last10}`, String(welcomePts));
-                        localStorage.setItem('vecos_customers', JSON.stringify(customers));
-                        window.dispatchEvent(new Event('vecos-data-updated'));
-                    } catch {}
-                }
-
-                const sessionToken = `vecos-client-session:${last10}`;
-                try {
-                    localStorage.setItem('client_token', sessionToken);
-                } catch {}
-                setToken(sessionToken);
-                setUser(null); // dispara fetchProfile() con el nuevo sessionToken
-                if (isNewCustomer && existing.puntos > 0) {
-                    toast.success(`¡Bienvenido a Veco's! Recibiste ${existing.puntos} puntos de bienvenida 🎁`);
-                } else {
-                    toast.success("¡Bienvenido a Veco's Restaurante!");
-                }
-                return;
-            }
-
             const detail = error.response?.data?.detail || "Teléfono o PIN incorrecto. Verifica tus datos e intenta nuevamente.";
             toast.error(detail);
         } finally {
@@ -621,16 +468,10 @@ export default function ClientProfilePage() {
                 ? [...addresses.map(a => ({ ...a, es_principal: false })), newAddr]
                 : [...addresses, newAddr];
             setAddresses(updated);
-            localStorage.setItem('universal_client_addresses', JSON.stringify(updated));
+            localStorage.setItem('vecos_client_addresses', JSON.stringify(updated));
             toast.success("Dirección guardada correctamente");
             setAddressForm({ nombre: '', direccion: '', es_principal: false });
         };
-
-        if (token === 'universal-client-token') {
-            saveLocally();
-            setSavingAddress(false);
-            return;
-        }
 
         try {
             const api = axios.create({
@@ -652,11 +493,6 @@ export default function ClientProfilePage() {
     async function handleSetPrimaryAddress(addrId) {
         const updated = addresses.map(a => ({ ...a, es_principal: a.id === addrId }));
         setAddresses(updated);
-        if (token === 'universal-client-token') {
-            localStorage.setItem('universal_client_addresses', JSON.stringify(updated));
-            toast.success("Dirección principal actualizada");
-            return;
-        }
         try {
             const api = axios.create({
                 baseURL: API_BASE,
@@ -665,7 +501,7 @@ export default function ClientProfilePage() {
             await api.put(`/client/addresses/${addrId}`, { es_principal: true });
             toast.success("Dirección principal actualizada");
         } catch {
-            localStorage.setItem('universal_client_addresses', JSON.stringify(updated));
+            localStorage.setItem('vecos_client_addresses', JSON.stringify(updated));
             toast.success("Dirección principal actualizada");
         }
     }
@@ -676,11 +512,6 @@ export default function ClientProfilePage() {
             updated[0] = { ...updated[0], es_principal: true };
         }
         setAddresses(updated);
-        if (token === 'universal-client-token') {
-            localStorage.setItem('universal_client_addresses', JSON.stringify(updated));
-            toast.success("Dirección eliminada");
-            return;
-        }
         try {
             const api = axios.create({
                 baseURL: API_BASE,
@@ -689,7 +520,7 @@ export default function ClientProfilePage() {
             await api.delete(`/client/addresses/${addrId}`);
             toast.success("Dirección eliminada");
         } catch {
-            localStorage.setItem('universal_client_addresses', JSON.stringify(updated));
+            localStorage.setItem('vecos_client_addresses', JSON.stringify(updated));
             toast.success("Dirección eliminada");
         }
     }
@@ -716,9 +547,9 @@ export default function ClientProfilePage() {
             const dataUrl = await readAsDataUrl();
             setUser(prev => {
                 const updated = { ...prev, avatar_url: dataUrl };
-                const saved = localStorage.getItem('universal_client_profile');
+                const saved = localStorage.getItem('vecos_client_profile');
                 const parsed = saved ? JSON.parse(saved) : {};
-                localStorage.setItem('universal_client_profile', JSON.stringify({
+                localStorage.setItem('vecos_client_profile', JSON.stringify({
                     ...parsed,
                     nombre: updated.nombre,
                     email: updated.email,
@@ -729,16 +560,6 @@ export default function ClientProfilePage() {
             });
             toast.success("Foto de perfil actualizada", { id: toastId });
         };
-
-        if (token === 'universal-client-token') {
-            try {
-                await saveAvatarLocally();
-            } catch {
-                toast.error("No se pudo cargar la imagen", { id: toastId });
-            }
-            e.target.value = '';
-            return;
-        }
 
         try {
             const uploadData = new FormData();
@@ -1153,7 +974,7 @@ export default function ClientProfilePage() {
         );
     }
 
-    // Profile Calculations (100% reales, sin datos de prueba)
+    // Cálculos del perfil con datos reales
     const primaryAddress = addresses.find(a => a.es_principal) || addresses[0] || null;
     const puntosCount = Number(loyalty?.puntos_actuales ?? loyalty?.puntos ?? user?.puntos ?? 0);
     const nivel = puntosCount >= 300 ? 'Cliente Diamante' : puntosCount >= 150 ? 'Cliente Oro' : puntosCount >= 50 ? 'Cliente Plata' : 'Cliente Bronce';
@@ -1812,24 +1633,6 @@ export default function ClientProfilePage() {
                             }
 
                             setSubmitting(true);
-                            const saveSecurityLocally = () => {
-                                localStorage.setItem('universal_client_security', JSON.stringify({
-                                    pin: pinVal,
-                                    recovery_method: recoveryMethod,
-                                    pin_hint: pinHint,
-                                    security_question: securityQuestion,
-                                    security_answer: securityAnswer
-                                }));
-                                toast.success("PIN y método de recuperación guardados");
-                                setShowSecurityModal(false);
-                            };
-
-                            if (token === 'universal-client-token') {
-                                saveSecurityLocally();
-                                setSubmitting(false);
-                                return;
-                            }
-
                             try {
                                 const api = axios.create({
                                     baseURL: API_BASE,
@@ -1845,7 +1648,7 @@ export default function ClientProfilePage() {
                                 toast.success("PIN de seguridad guardado");
                                 setShowSecurityModal(false);
                             } catch (err) {
-                                saveSecurityLocally();
+                                toast.error(err.response?.data?.detail || "No se pudo guardar el PIN");
                             } finally {
                                 setSubmitting(false);
                             }

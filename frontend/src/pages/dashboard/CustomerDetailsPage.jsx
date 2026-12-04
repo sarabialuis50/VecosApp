@@ -37,7 +37,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-// UNIFIED BRAND COLOR: #22C55E (Verde Burger Full)
+// UNIFIED BRAND COLOR: #22C55E (Verde Veco's)
 const BRAND_GREEN = "#22C55E";
 
 export default function CustomerDetailsPage() {
@@ -180,7 +180,7 @@ export default function CustomerDetailsPage() {
                 {/* Back Navigation */}
                 <div className="mb-6">
                     <button
-                        onClick={() => navigate(`/dashboard/${slug}/clientes`)}
+                        onClick={() => navigate('/clientes')}
                         className="flex items-center gap-2 text-gray-400 hover:text-[#22C55E] transition-all group"
                     >
                         <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
@@ -321,7 +321,7 @@ export default function CustomerDetailsPage() {
                                     </div>
                                 </div>
                                 <Button
-                                    onClick={() => navigate(`/dashboard/${slug}/clientes/${customerId}/historial`)}
+                                    onClick={() => navigate(`/clientes/${customerId}/historial`)}
                                     className="text-[9px] md:text-[10px] font-black text-[#22C55E] bg-white hover:bg-[#4ADE80] hover:text-[#111814] rounded-xl px-6 md:px-8 h-10 md:h-11 transition-all uppercase tracking-[0.2em] border-[3px] border-[#4ADE80] shadow-sm active:scale-95 w-full sm:w-auto"
                                 >
                                     VER TODO

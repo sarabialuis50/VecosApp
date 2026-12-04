@@ -7,10 +7,10 @@
  * si no se configuran en el momento del build).
  */
 
-// Intentar obtener de variables de entorno primero, si no, usar la key directamente
+// La clave debe configurarse por entorno (Vite) y nunca versionarse.
 const GOOGLE_MAPS_API_KEY =
     import.meta.env.VITE_GOOGLE_MAPS_API_KEY ||
     import.meta.env.REACT_APP_GOOGLE_MAPS_API_KEY ||
-    '***REMOVED***';
+    '';
 
 export default GOOGLE_MAPS_API_KEY;

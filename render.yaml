@@ -1,10 +1,15 @@
-# Render Blueprint — Despliegue completo de Fogón & Mesa (Backend + Frontend + WhatsApp Bridge)
-# En Render: New -> Blueprint -> selecciona este repositorio y completa las variables sync: false.
+# Render Blueprint — Veco's
+# Backend (FastAPI) + Frontend (Vite) + puente de WhatsApp (Baileys)
+#
+# En Render: New -> Blueprint -> selecciona el repositorio y completa las
+# variables marcadas con sync: false.
+#
+# IMPORTANTE: WHATSAPP_BRIDGE_TOKEN debe tener el MISMO valor en el backend
+# y en el puente de WhatsApp.
 
 services:
-  # 1. Backend FastAPI (DeepSeek motor principal + OpenAI agente WhatsApp)
   - type: web
-    name: fogon-mesa-backend
+    name: vecos-backend
     runtime: python
     plan: free
     rootDir: backend
@@ -13,6 +18,10 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.10
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "False"
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_KEY
@@ -21,16 +30,29 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: DEEPSEEK_API_KEY
+      - key: SUPPORT_EMAIL
+        sync: false
+      - key: FRONTEND_URL
+        value: https://vecosapp-1.onrender.com
+      - key: CORS_ORIGINS
+        value: https://vecosapp-1.onrender.com
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: WHATSAPP_BRIDGE_TOKEN
         sync: false
       - key: OPENAI_API_KEY
         sync: false
-      - key: FRONTEND_URL
-        value: https://fogon-mesa-frontend.onrender.com
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: MP_ACCESS_TOKEN
+        sync: false
+      - key: MP_WEBHOOK_SECRET
+        sync: false
 
-  # 2. Frontend React + Vite (Static Site)
   - type: web
-    name: fogon-mesa-frontend
+    name: vecos-frontend
     runtime: static
     rootDir: frontend
     buildCommand: npm install && npm run build
@@ -41,17 +63,16 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_URL
-        value: https://fogon-mesa-backend.onrender.com/api
+        sync: false
       - key: VITE_BACKEND_URL
-        value: https://fogon-mesa-backend.onrender.com/api
+        sync: false
       - key: REACT_APP_BACKEND_URL
-        value: https://fogon-mesa-backend.onrender.com/api
+        sync: false
       - key: VITE_FRONTEND_URL
-        value: https://fogon-mesa-frontend.onrender.com
+        sync: false
 
-  # 3. Puente WhatsApp por código QR (Baileys — sin Meta API ni Twilio)
   - type: web
-    name: fogon-mesa-whatsapp-bridge
+    name: vecos-whatsapp-bridge
     runtime: node
     plan: free
     rootDir: whatsapp-bridge
@@ -61,4 +82,6 @@ services:
       - key: NODE_VERSION
         value: 20
       - key: BACKEND_BRIDGE_URL
-        value: https://fogon-mesa-backend.onrender.com/api/whatsapp/bridge
+        sync: false
+      - key: WHATSAPP_BRIDGE_TOKEN
+        sync: false

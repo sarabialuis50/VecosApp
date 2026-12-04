@@ -10,7 +10,7 @@ export default function CookieBanner() {
 
     useEffect(() => {
         // Verificar si el usuario ya aceptó las cookies
-        const consent = localStorage.getItem('menuia_cookie_consent');
+        const consent = localStorage.getItem('vecos_cookie_consent');
         if (!consent) {
             // Mostrar después de un pequeño delay para mejor UX
             const timer = setTimeout(() => setIsVisible(true), 1500);
@@ -19,12 +19,12 @@ export default function CookieBanner() {
     }, []);
 
     const handleAccept = () => {
-        localStorage.setItem('menuia_cookie_consent', 'accepted');
+        localStorage.setItem('vecos_cookie_consent', 'accepted');
         setIsVisible(false);
     };
 
     const handleDecline = () => {
-        localStorage.setItem('menuia_cookie_consent', 'declined');
+        localStorage.setItem('vecos_cookie_consent', 'declined');
         setIsVisible(false);
     };
 

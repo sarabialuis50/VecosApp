@@ -38,9 +38,9 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
-    "cra-template": "1.2.0",
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
+    "exceljs": "^4.4.0",
     "framer-motion": "^12.31.0",
     "input-otp": "^1.4.2",
     "leaflet": "^1.9.4",
@@ -53,24 +53,21 @@
     "react-hook-form": "^7.56.2",
     "react-icons": "^5.6.0",
     "react-leaflet": "^5.0.0",
-    "react-qr-reader": "^3.0.0-beta-1",
     "react-resizable-panels": "^3.0.1",
     "react-router-dom": "^7.5.1",
-    "react-scripts": "5.0.1",
     "recharts": "^3.6.0",
     "sonner": "^2.0.3",
     "tailwind-merge": "^3.2.0",
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^1.1.2",
     "vite-plugin-env-compatible": "^2.0.1",
-    "xlsx": "^0.18.5",
     "zod": "^3.24.4"
   },
   "scripts": {
+    "dev": "vite",
     "start": "vite",
     "build": "vite build",
-    "preview": "vite preview",
-    "test": "craco test"
+    "preview": "vite preview"
   },
   "browserslist": {
     "production": [
@@ -86,7 +83,6 @@
   },
   "devDependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
-    "@craco/craco": "^7.1.0",
     "@eslint/js": "9.23.0",
     "@vitejs/plugin-react": "^5.1.4",
     "autoprefixer": "^10.4.20",

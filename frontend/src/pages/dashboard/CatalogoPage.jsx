@@ -36,7 +36,7 @@ import {
   ensureVecosMenuMigration,
 } from '@/utils/menuIngredients';
 import { VECOS_CATEGORIES, VECOS_PRODUCTS } from '@/utils/vecosMenuData';
-import { repairProductImages } from '@/utils/demoMockAdapter';
+import { repairProductImages } from '@/utils/apiHelpers';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -446,14 +446,14 @@ export default function CatalogoPage() {
 
   const persistLocalProducts = (list) => {
     try {
-      localStorage.setItem('fogon_mesa_custom_products', JSON.stringify(list));
+      localStorage.setItem('vecos_custom_products', JSON.stringify(list));
       window.dispatchEvent(new Event('storage'));
     } catch {}
   };
 
   const persistLocalCategories = (list) => {
     try {
-      localStorage.setItem('fogon_mesa_custom_categories', JSON.stringify(list));
+      localStorage.setItem('vecos_custom_categories', JSON.stringify(list));
       window.dispatchEvent(new Event('storage'));
     } catch {}
   };
@@ -461,7 +461,7 @@ export default function CatalogoPage() {
   const loadSyncedVecosProducts = () => {
     ensureVecosMenuMigration();
     try {
-      const saved = localStorage.getItem('fogon_mesa_custom_products');
+      const saved = localStorage.getItem('vecos_custom_products');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -483,12 +483,12 @@ export default function CatalogoPage() {
       try {
         const response = await api().get(`/products/${slug}`);
         const raw = Array.isArray(response.data) ? response.data : [];
-        const LEGACY_FOGON_CATS = new Set(['ejecutivos del día', 'cazuelas & olla', 'parrilla & bowls', 'bebidas & postres']);
+        const LEGACY_VECO_CATS = new Set(['ejecutivos del día', 'cazuelas & olla', 'parrilla & bowls', 'bebidas & postres']);
         const validRemote = raw
           .filter(p => {
             if (!p || !(p.nombre || p.name) || (p.nombre || p.name) === 'Sin Nombre') return false;
             const catLower = String(typeof p.categoria === 'object' ? p.categoria?.nombre : (p.categoria || p.category || '')).trim().toLowerCase();
-            return !LEGACY_FOGON_CATS.has(catLower);
+            return !LEGACY_VECO_CATS.has(catLower);
           })
           .map(normalizeCatalogProduct);
 
@@ -511,7 +511,7 @@ export default function CatalogoPage() {
     ensureVecosMenuMigration();
     let localCats = [];
     try {
-      const saved = localStorage.getItem('fogon_mesa_custom_categories');
+      const saved = localStorage.getItem('vecos_custom_categories');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {

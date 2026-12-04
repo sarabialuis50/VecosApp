@@ -62,7 +62,7 @@ export default function ResetPasswordPage() {
                 <div className="text-center mb-8">
                     <Link to="/" className="inline-flex items-center gap-2 mb-8">
                         <div className="w-10 h-10 rounded-xl bg-transparent flex items-center justify-center overflow-hidden">
-                            <img src="/logos/logo-icon-white.png" alt="Menu.IA" className="w-full h-full object-cover" />
+                            <img src="/logos/logo-icon-white.png" alt="Veco's" className="w-full h-full object-cover" />
                         </div>
                         <span className="font-heading font-black text-xl tracking-tighter">
                             <span className="text-[#22C55E]">Menu</span>

@@ -39,7 +39,7 @@ export default function PreciosPage() {
                 { name: "Seguimiento de pedidos", included: true },
                 { name: "Agente IA WhatsApp (Básico)", included: true },
                 { name: "Sistema Fidelización (Puntos)", included: true },
-                { name: "50 Créditos Menu IA / tipo", included: true },
+                { name: "50 Créditos de IA / tipo", included: true },
                 { name: "Consultor IA (Básico)", included: true },
                 { name: "Soporte", value: "Por Email" }
             ]
@@ -61,7 +61,7 @@ export default function PreciosPage() {
                 { name: "Seguimiento de pedidos", included: true },
                 { name: "Agente IA WhatsApp (Avanzado)", included: true },
                 { name: "Sistema Fidelización (Puntos)", included: true },
-                { name: "120 Créditos Menu IA / tipo", included: true },
+                { name: "120 Créditos de IA / tipo", included: true },
                 { name: "Consultor IA (Avanzado)", included: true },
                 { name: "Soporte", value: "Prioritario WhatsApp" }
             ]
@@ -83,7 +83,7 @@ export default function PreciosPage() {
                 { name: "Seguimiento de pedidos", included: true },
                 { name: "Agente IA WhatsApp (Personalizado)", included: true },
                 { name: "Sistema Fidelización (Puntos)", included: true },
-                { name: "300 Créditos Menu IA / tipo", included: true },
+                { name: "300 Créditos de IA / tipo", included: true },
                 { name: "Consultor IA (Experto)", included: true },
                 { name: "Soporte", value: "Gerente de Cuenta VIP" }
             ]
@@ -434,7 +434,7 @@ export default function PreciosPage() {
             </div>
 
             <footer className="py-12 px-4 bg-[#0F172A] text-slate-400 text-center">
-                <p className="text-sm">© 2026 Menu.IA. Impulsando el crecimiento de restaurantes en Colombia.</p>
+                <p className="text-sm">© 2026 Veco's. Impulsando el crecimiento de restaurantes en Colombia.</p>
             </footer>
             <LandingAgent />
         </div>

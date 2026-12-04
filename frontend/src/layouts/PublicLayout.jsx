@@ -28,8 +28,8 @@ export const PublicLayout = ({
       document.title = `${businessName}`;
     }
 
-    // 2. Eliminar el manifest global de Menu.IA para forzar a Chrome a usar el "Acceso Directo" tradicional
-    // Esto evita que instale la app de Menu.IA en vez del perfil del negocio.
+    // 2. Eliminar el manifest global de Veco's para forzar a Chrome a usar el "Acceso Directo" tradicional
+    // Esto evita que instale la app de Veco's en vez del perfil del negocio.
     const manifestNode = document.querySelector('link[rel="manifest"]');
     if (manifestNode) {
       manifestNode.remove();
@@ -99,16 +99,16 @@ export const PublicLayout = ({
               <div className="size-10 rounded-xl overflow-hidden bg-slate-800 border border-slate-700">
                 {/* Logo Logic: User provided > Generated Avatar > Default Icon */}
                 <img
-                  src={businessLogo || `https://ui-avatars.com/api/?name=${businessName || 'Menu.IA'}&background=22C55E&color=fff&bold=true`}
+                  src={businessLogo || `https://ui-avatars.com/api/?name=${businessName || "Veco's"}&background=22C55E&color=fff&bold=true`}
                   alt={businessName || 'Logo'}
                   className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
                   onError={(e) => {
                     e.target.onerror = null;
-                    e.target.src = `https://ui-avatars.com/api/?name=${businessName || 'Menu.IA'}&background=22C55E&color=fff&bold=true`;
+                    e.target.src = `https://ui-avatars.com/api/?name=${businessName || "Veco's"}&background=22C55E&color=fff&bold=true`;
                   }}
                 />
               </div>
-              <h2 className="text-xl font-black leading-tight tracking-tighter truncate max-w-[200px] md:max-w-xs">{businessName || 'Menu.IA'}</h2>
+              <h2 className="text-xl font-black leading-tight tracking-tighter truncate max-w-[200px] md:max-w-xs">{businessName || "Veco's"}</h2>
             </Link>
           </div>
 

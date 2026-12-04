@@ -1,6 +1,6 @@
 // Utilidad compartida para Acompañantes / Ingredientes del Menú (VECOS)
 
-export const MENU_INGREDIENTS_STORAGE_KEY = 'fogon_mesa_menu_ingredients';
+export const MENU_INGREDIENTS_STORAGE_KEY = 'vecos_menu_ingredients';
 export const VECOS_MENU_VERSION_KEY = 'vecos_menu_version';
 export const VECOS_MENU_VERSION = 'vecos_v7';
 
@@ -22,9 +22,9 @@ export function ensureVecosMenuMigration() {
   try {
     const currentVer = localStorage.getItem(VECOS_MENU_VERSION_KEY);
     if (currentVer !== VECOS_MENU_VERSION) {
-      localStorage.removeItem('fogon_mesa_custom_products');
-      localStorage.removeItem('fogon_mesa_custom_categories');
-      localStorage.removeItem('fogon_mesa_logo');
+      localStorage.removeItem('vecos_custom_products');
+      localStorage.removeItem('vecos_custom_categories');
+      localStorage.removeItem('vecos_logo');
       localStorage.setItem(MENU_INGREDIENTS_STORAGE_KEY, JSON.stringify(DEFAULT_MENU_INGREDIENTS));
       localStorage.setItem(VECOS_MENU_VERSION_KEY, VECOS_MENU_VERSION);
     }

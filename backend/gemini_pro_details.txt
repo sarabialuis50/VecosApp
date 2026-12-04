@@ -1,1 +1,0 @@
-models/gemini-pro-latest: ['generateContent', 'countTokens', 'createCachedContent', 'batchGenerateContent']

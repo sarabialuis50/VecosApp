@@ -86,7 +86,7 @@ const wrapWheelLabel = (rawLabel = '') => {
 export default function RuletaPremiosModal({
   open,
   onOpenChange,
-  slug = 'demo-restaurante',
+  slug = 'vecos',
   businessName = "Veco's Restaurante",
   configOverride = null,
   previewMode = false,
@@ -167,15 +167,6 @@ export default function RuletaPremiosModal({
         return;
       }
 
-      if (token && token.startsWith('vecos-client-session:')) {
-        const last10 = token.replace('vecos-client-session:', '');
-        setPhone(last10);
-        refreshLocalCustomerStatus(last10, cfg);
-        setIdentified(true);
-        setCheckingAuth(false);
-        return;
-      }
-
       setCheckingAuth(true);
       try {
         const rawApi =
@@ -220,7 +211,7 @@ export default function RuletaPremiosModal({
     // Read real customer points balance (defaults to 0 for newly registered customers)
     let pointsBalance = 0;
     try {
-      const savedPts = localStorage.getItem(`fogon_mesa_pts_${cleanPhone}`);
+      const savedPts = localStorage.getItem(`vecos_pts_${cleanPhone}`);
       const customers = JSON.parse(localStorage.getItem('vecos_customers') || '[]');
       const last10 = cleanPhone.length >= 10 ? cleanPhone.slice(-10) : cleanPhone;
       const match = (Array.isArray(customers) ? customers : []).find((c) => {
@@ -347,7 +338,7 @@ export default function RuletaPremiosModal({
         if (segment.tipo === 'puntos') nextPoints += Number(segment.valor || 5);
 
         try {
-          localStorage.setItem(`fogon_mesa_pts_${cleanPhone}`, String(nextPoints));
+          localStorage.setItem(`vecos_pts_${cleanPhone}`, String(nextPoints));
           // Sincronizar puntos reales con vecos_customers si existe
           const custRaw = localStorage.getItem('vecos_customers');
           if (custRaw) {
@@ -392,7 +383,7 @@ export default function RuletaPremiosModal({
       let nextPoints = customerStatus.puntos_disponibles;
       if (usePoints) nextPoints = Math.max(0, nextPoints - costPoints);
       try {
-        localStorage.setItem(`fogon_mesa_pts_${cleanPhone}`, String(nextPoints));
+        localStorage.setItem(`vecos_pts_${cleanPhone}`, String(nextPoints));
       } catch {}
       const updatedHistory = [record, ...loadWheelHistoryLocal()];
       saveWheelHistoryLocal(updatedHistory);

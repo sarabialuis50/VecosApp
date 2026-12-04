@@ -37,14 +37,14 @@ try:
 except Exception as e:
     supabase = None
 
-logger.info(f"ENV CHECK: TWILIO_ACCOUNT_SID_MENU_IA={'SET' if os.environ.get('TWILIO_ACCOUNT_SID_MENU_IA') else 'MISSING'}")
-logger.info(f"ENV CHECK: TWILIO_AUTH_TOKEN_MENU_IA={'SET' if os.environ.get('TWILIO_AUTH_TOKEN_MENU_IA') else 'MISSING'}")
-logger.info(f"ENV CHECK: TWILIO_WHATSAPP_FROM_MENU_IA={'SET' if os.environ.get('TWILIO_WHATSAPP_FROM_MENU_IA') else 'MISSING'}")
+logger.info(f"ENV CHECK: TWILIO_ACCOUNT_SID={'SET' if os.environ.get('TWILIO_ACCOUNT_SID') else 'MISSING'}")
+logger.info(f"ENV CHECK: TWILIO_AUTH_TOKEN={'SET' if os.environ.get('TWILIO_AUTH_TOKEN') else 'MISSING'}")
+logger.info(f"ENV CHECK: TWILIO_WHATSAPP_NUMBER={'SET' if os.environ.get('TWILIO_WHATSAPP_NUMBER') else 'MISSING'}")
 
-# Initialize Twilio (Global Fallback - SaaS_MenuIA subaccount)
-GLOBAL_TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID_MENU_IA") or os.environ.get("TWILIO_ACCOUNT_SID")
-GLOBAL_TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN_MENU_IA") or os.environ.get("TWILIO_AUTH_TOKEN")
-GLOBAL_TWILIO_NUMBER = os.environ.get("TWILIO_WHATSAPP_FROM_MENU_IA") or os.environ.get("TWILIO_WHATSAPP_NUMBER")
+# Initialize Twilio (credenciales del negocio)
+GLOBAL_TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID")
+GLOBAL_TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
+GLOBAL_TWILIO_NUMBER = os.environ.get("TWILIO_WHATSAPP_NUMBER")
 
 logger.info(f"Twilio Config Loaded: SID={str(GLOBAL_TWILIO_SID)[:6]}... Number={GLOBAL_TWILIO_NUMBER}")
 
@@ -53,7 +53,7 @@ def get_twilio_client(sid: str = None, token: str = None):
     return Client(sid or GLOBAL_TWILIO_SID, token or GLOBAL_TWILIO_AUTH_TOKEN)
 
 SYSTEM_PROMPT = """
-Eres Menu.IA Bot, el asistente virtual del restaurante. Tu objetivo es ayudar a los clientes a realizar pedidos de manera eficiente y amigable.
+Eres Veco's Bot, el asistente virtual del restaurante. Tu objetivo es ayudar a los clientes a realizar pedidos de manera eficiente y amigable.
 
 TU SITUACIÓN ACTUAL:
 - Eres un asistente de IA conectado a la base de datos del restaurante.
@@ -619,7 +619,7 @@ async def process_agent_message(
             return "Lo siento, el restaurante aún no está configurado en el sistema."
 
         negocio_id = biz['id']
-        biz_name = biz.get('nombre') or 'Fogón & Mesa'
+        biz_name = biz.get('nombre') or "Veco's"
         biz_slug = biz.get('slug', '')
         ai_habilitado = biz.get('ai_habilitado', True)
         if not ai_habilitado:
@@ -628,7 +628,7 @@ async def process_agent_message(
         ai_personalidad = biz.get('ai_personalidad', 'Cálido, cercano, ágil y hospitalario')
         ai_conocimiento = biz.get('ai_conocimiento', '')
         payment_info_block = _build_payment_block(biz)
-        frontend_url = os.environ.get("FRONTEND_URL", "https://menuia.co").rstrip("/")
+        frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")
         menu_link = f"{frontend_url}/{biz_slug}/menu" if biz_slug else frontend_url
 
         customer_name = await get_customer_name(_clean_phone(sender_phone))
@@ -929,9 +929,9 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
         # Para asegurar que sea clickeable en WhatsApp
         random_id = random.randint(100000, 999999)
         order_data["numero_secuencial"] = random_id
-        print(f"DEBUG order_data: {order_data}")
+        logger.debug("order_data: %s", order_data)
         
-        # Insertar pedido en base de datos (proyecto de un solo negocio, sin modo demo)
+        # Insertar pedido en base de datos (proyecto de un solo negocio)
         res = supabase.table('pedidos').insert(order_data).execute()
         order_id = res.data[0]['id'] if res.data else "new_order"
 
@@ -1015,7 +1015,8 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
             obs_pedido = ". ".join(obs_pedido_list) if obs_pedido_list else "Sin observaciones"
             
             # Build business-specific link
-            link_negocio = f"https://menuia.co/{biz_slug}" if biz_slug else "https://menuia.co"
+            frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+            link_negocio = f"{frontend_url}/{biz_slug}" if biz_slug else frontend_url
             
             # Delivery Info
             direccion_val = args.get('direccion', '')
@@ -1044,7 +1045,7 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
                 "costo_envio":        "$0",                                                    # {{16}}
                 "total":              f"${total:,.0f}",                                        # {{17}}
                 "fecha":              fecha,                                                    # {{18}}
-                "link_seguimiento":   f"https://menuia.co/{biz_slug}/mis-pedidos"              # {{19}}
+                "link_seguimiento":   f"{frontend_url}/{biz_slug}/mis-pedidos"              # {{19}}
             }
             
             client_phone = args.get('cliente_telefono')
@@ -1063,8 +1064,6 @@ async def create_order_ai(negocio_id: str, args: Dict[str, Any]) -> str:
                     custom_config=twilio_config,
                     **template_kwargs
                 )
-        else:
-            logger.info(f"DEMO ORDER via AI: Skipping notifications and credits.")
 
         return json.dumps({
             "status": "success", 
@@ -1145,7 +1144,7 @@ async def register_customer(negocio_id: str, nombre: str, email: str, telefono: 
 
 async def send_whatsapp_message(to_number: str, body: str):
     """
-    Función reutilizable para enviar mensajes de WhatsApp usando la cuenta SaaS_MenuIA.
+    Función reutilizable para enviar mensajes de WhatsApp usando la cuenta VecoSaaS.
     to_number: número en formato E.164 (+57xxxxxxxxxx) sin el prefijo 'whatsapp:'
     """
     try:
@@ -1170,7 +1169,7 @@ async def send_whatsapp_message(to_number: str, body: str):
             body=body,
             to=formatted_to
         )
-        logger.info(f"Mensaje enviado a {to_number} [SaaS_MenuIA]: {message.sid}")
+        logger.info(f"Mensaje enviado a {to_number} [VecoSaaS]: {message.sid}")
         return message
     except Exception as e:
         logger.error(f"Error en send_whatsapp_message: {e}")
@@ -1178,7 +1177,7 @@ async def send_whatsapp_message(to_number: str, body: str):
 
 def send_whatsapp_response(to_number: str, body: str, custom_config: Dict[str, Any] = None):
     """
-    Sends a WhatsApp message using custom business credentials or global fallback (SaaS_MenuIA).
+    Sends a WhatsApp message using custom business credentials or global fallback (VecoSaaS).
     custom_config: { 'sid': str, 'token': str, 'number': str }
     """
     try:
@@ -1254,7 +1253,7 @@ def send_whatsapp_template(to_number: str, template_key: str, custom_config: Dic
         elif isinstance(content_variables, str):
             try:
                 final_variables = json.loads(content_variables)
-            except:
+            except Exception:
                 final_variables = {"1": content_variables}
 
         logger.info(f"Sending Template {template_key} to {formatted_to} (Content SID: {content_sid}) from {from_number}")

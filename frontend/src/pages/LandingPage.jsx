@@ -46,7 +46,7 @@ import confetti from 'canvas-confetti';
 import { FaWhatsapp, FaInstagram, FaFacebookF, FaTiktok } from 'react-icons/fa';
 import axios from 'axios';
 import LandingAgent from '@/components/LandingAgent';
-import { registerRealOrder } from '@/utils/demoMockAdapter';
+import { registerRealOrder } from '@/utils/apiHelpers';
 
 const BUSINESS_SLUG = 'vecos';
 const RAW_API =
@@ -342,7 +342,7 @@ export default function LandingPage() {
   // Cart & Checkout Drawer State (persisted in localStorage)
   const [cart, setCart] = useState(() => {
     try {
-      const saved = localStorage.getItem('fogon_cart');
+      const saved = localStorage.getItem('vecos_cart');
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -368,7 +368,7 @@ export default function LandingPage() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('fogon_cart', JSON.stringify(cart));
+      localStorage.setItem('vecos_cart', JSON.stringify(cart));
     } catch {
       // ignore storage errors
     }
@@ -572,12 +572,7 @@ export default function LandingPage() {
 
   const hasClientToken = (() => {
     if (typeof window === 'undefined') return false;
-    const raw = localStorage.getItem('client_token');
-    if (raw === 'universal-client-token') {
-      localStorage.removeItem('client_token');
-      return false;
-    }
-    return Boolean(raw);
+    return Boolean(localStorage.getItem('client_token'));
   })();
 
   return (
@@ -593,7 +588,7 @@ export default function LandingPage() {
             <Link to="/" className="flex items-center gap-2.5 sm:gap-3 group min-w-0">
               <div className="size-9 sm:size-10 rounded-full bg-[#C86414] overflow-hidden flex items-center justify-center text-white shadow-md shadow-[#C86414]/20 group-hover:scale-105 transition-transform shrink-0">
                 <img
-                  src={user?.logo_url || (typeof window !== 'undefined' && localStorage.getItem('fogon_mesa_logo')) || '/images/vecos-logo.jpg'}
+                  src={user?.logo_url || (typeof window !== 'undefined' && localStorage.getItem('vecos_logo')) || '/images/vecos-logo.jpg'}
                   alt="Veco's Restaurante"
                   className="w-full h-full object-cover"
                 />
@@ -1809,7 +1804,7 @@ export default function LandingPage() {
         </div>
       )}
 
-      {/* Agente Experto Flotante de Fogón & Mesa */}
+      {/* Agente Experto Flotante de Veco's */}
       <LandingAgent />
     </div>
   );

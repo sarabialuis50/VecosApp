@@ -36,7 +36,7 @@ const PublicTrialLocked = ({ message }) => {
             </div>
 
             <p className="mt-12 text-xs text-gray-400 font-bold uppercase tracking-widest leading-loose">
-                Potenciado por <span className="text-[#22C55E]">Menu.IA</span>
+                Potenciado por <span className="text-[#22C55E]">Veco's</span>
             </p>
         </div>
     );

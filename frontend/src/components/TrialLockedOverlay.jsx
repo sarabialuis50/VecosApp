@@ -46,7 +46,7 @@ const TrialLockedOverlay = () => {
                 </div>
 
                 <div className="bg-gray-50 px-8 py-4 text-xs text-gray-400 text-center border-t border-gray-100">
-                    Burger Full Inteligentes para tu Negocio
+                    Veco's Inteligentes para tu Negocio
                 </div>
             </div>
         </div>

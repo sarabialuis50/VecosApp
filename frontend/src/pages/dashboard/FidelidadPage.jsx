@@ -32,7 +32,7 @@ export default function FidelidadPage() {
   });
   const [tierConfig, setTierConfig] = useState(() => {
     try {
-      const saved = localStorage.getItem('fogon_mesa_loyalty_tiers');
+      const saved = localStorage.getItem('vecos_loyalty_tiers');
       if (saved) return JSON.parse(saved);
     } catch (e) {}
     return { nivel_bronce_min: 0, nivel_plata_min: 300, nivel_oro_min: 1000 };
@@ -128,7 +128,7 @@ export default function FidelidadPage() {
             nivel_oro_min: configRes.data.nivel_oro_min || 1000,
           };
           setTierConfig(loadedTiers);
-          localStorage.setItem('fogon_mesa_loyalty_tiers', JSON.stringify(loadedTiers));
+          localStorage.setItem('vecos_loyalty_tiers', JSON.stringify(loadedTiers));
         }
         // Show the real value from DB in the config input
         setTempConfigValue(configRes.data.pesos_por_punto > 0 ? configRes.data.pesos_por_punto : '');
@@ -169,7 +169,7 @@ export default function FidelidadPage() {
 
     setSaving(true);
     try {
-      localStorage.setItem('fogon_mesa_loyalty_tiers', JSON.stringify(tierConfig));
+      localStorage.setItem('vecos_loyalty_tiers', JSON.stringify(tierConfig));
       const payload = { ...config, ...tierConfig };
       setConfig(payload);
       await api().post(`/loyalty/${slug}/config`, payload).catch(() => {});
@@ -192,7 +192,7 @@ export default function FidelidadPage() {
     setSaving(true);
     try {
       const savedWelcome = setWelcomePoints(config.puntos_bienvenida ?? 10);
-      localStorage.setItem('fogon_mesa_loyalty_tiers', JSON.stringify(tierConfig));
+      localStorage.setItem('vecos_loyalty_tiers', JSON.stringify(tierConfig));
       const payload = { ...config, ...tierConfig, puntos_bienvenida: savedWelcome };
       const res = await api().post(`/loyalty/${slug}/config`, payload);
       setOriginalConfig(res.data || payload);

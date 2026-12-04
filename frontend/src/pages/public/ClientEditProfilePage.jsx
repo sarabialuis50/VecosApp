@@ -24,7 +24,7 @@ const API_BASE = RAW_API ? (RAW_API.endsWith('/api') ? RAW_API : `${RAW_API}/api
 export default function ClientEditProfilePage() {
     const { slug } = useParams();
     const navigate = useNavigate();
-    const accountUrl = slug && slug !== 'vecos' && slug !== 'demo-restaurante' ? `/${slug}/mi-cuenta` : '/mi-cuenta';
+    const accountUrl = slug && slug !== 'vecos' && slug !== 'vecos' ? `/${slug}/mi-cuenta` : '/mi-cuenta';
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
@@ -39,7 +39,6 @@ export default function ClientEditProfilePage() {
     const [phoneStep, setPhoneStep] = useState('input'); // 'input' | 'otp'
     const [newPhone, setNewPhone] = useState('');
     const [phoneOtp, setPhoneOtp] = useState('');
-    const [demoOtpCode, setDemoOtpCode] = useState('');
     const [phoneSubmitting, setPhoneSubmitting] = useState(false);
 
     const [formData, setFormData] = useState({
@@ -58,27 +57,6 @@ export default function ClientEditProfilePage() {
     }, [token, slug, accountUrl]);
 
     const fetchProfile = async () => {
-        if (token && token.startsWith('vecos-client-session:')) {
-            const last10 = token.replace('vecos-client-session:', '');
-            let customers = [];
-            try {
-                customers = JSON.parse(localStorage.getItem('vecos_customers') || '[]');
-            } catch {}
-            const match = (Array.isArray(customers) ? customers : []).find((c) => {
-                const d = String(c.telefono || c.phone || '').replace(/\D/g, '');
-                return d.slice(-10) === last10;
-            });
-            const profileData = {
-                nombre: match?.nombre || match?.name || "",
-                email: match?.email || "",
-                telefono: match?.telefono || last10,
-                avatar_url: match?.avatar_url || ""
-            };
-            setFormData(profileData);
-            setInitialData(profileData);
-            setLoading(false);
-            return;
-        }
         try {
             try {
                 const businessRes = await axios.get(`${API_BASE}/business/${slug}`);
@@ -111,45 +89,6 @@ export default function ClientEditProfilePage() {
     const handleSave = async (e) => {
         e.preventDefault();
         setSaving(true);
-
-        if (token && token.startsWith('vecos-client-session:')) {
-            const last10 = token.replace('vecos-client-session:', '');
-            try {
-                let customers = JSON.parse(localStorage.getItem('vecos_customers') || '[]');
-                if (!Array.isArray(customers)) customers = [];
-                let found = false;
-                customers = customers.map((c) => {
-                    const d = String(c.telefono || c.phone || '').replace(/\D/g, '');
-                    if (d.slice(-10) === last10) {
-                        found = true;
-                        return { ...c, nombre: formData.nombre, name: formData.nombre, email: formData.email, avatar_url: formData.avatar_url };
-                    }
-                    return c;
-                });
-                if (!found) {
-                    customers.unshift({
-                        id: `cli-${last10}`,
-                        nombre: formData.nombre || `Cliente ${last10.slice(-4)}`,
-                        name: formData.nombre || `Cliente ${last10.slice(-4)}`,
-                        telefono: last10,
-                        phone: last10,
-                        email: formData.email || '',
-                        avatar_url: formData.avatar_url || '',
-                        puntos: 0,
-                        puntos_totales: 0,
-                        total_gastado: 0,
-                        pedidos_count: 0,
-                        created_at: new Date().toISOString(),
-                    });
-                }
-                localStorage.setItem('vecos_customers', JSON.stringify(customers));
-                window.dispatchEvent(new Event('vecos-data-updated'));
-            } catch {}
-            toast.success("Perfil actualizado correctamente");
-            setSaving(false);
-            navigate('/mi-cuenta');
-            return;
-        }
 
         try {
             await axios.put(`${API_BASE}/client/me`, formData, {
@@ -186,21 +125,6 @@ export default function ClientEditProfilePage() {
 
         const toastId = toast.loading("Actualizando foto de perfil...");
 
-        if (token === 'universal-client-token') {
-            try {
-                const dataUrl = await readAsDataUrl();
-                setFormData(prev => {
-                    const next = { ...prev, avatar_url: dataUrl };
-                    localStorage.setItem('universal_client_profile', JSON.stringify(next));
-                    return next;
-                });
-                toast.success("Foto actualizada correctamente", { id: toastId });
-            } catch {
-                toast.error("No se pudo leer la imagen", { id: toastId });
-            }
-            return;
-        }
-
         const uploadData = new FormData();
         uploadData.append('file', file);
 
@@ -234,7 +158,6 @@ export default function ClientEditProfilePage() {
     const handleOpenPhoneModal = () => {
         setNewPhone('');
         setPhoneOtp('');
-        setDemoOtpCode('');
         setPhoneStep('input');
         setPhoneModalOpen(true);
     };
@@ -255,24 +178,11 @@ export default function ClientEditProfilePage() {
 
         setPhoneSubmitting(true);
         try {
-            if (token === 'universal-client-token') {
-                const simulatedCode = String(Math.floor(100000 + Math.random() * 900000));
-                setDemoOtpCode(simulatedCode);
-                setPhoneStep('otp');
-                toast.success(`Código de prueba generado: ${simulatedCode}`, {
-                    description: "En producción este código llega por WhatsApp al nuevo número."
-                });
-                return;
-            }
-
-            const res = await axios.post(
+            await axios.post(
                 `${API_BASE}/client/change-phone/request-otp`,
                 { nuevo_telefono: newPhone, negocio_slug: slug },
                 { headers: { Authorization: `Bearer ${token}` } }
             );
-            if (res.data?.otp_debug) {
-                setDemoOtpCode(res.data.otp_debug);
-            }
             setPhoneStep('otp');
             toast.success("Código enviado por WhatsApp al nuevo número");
         } catch (error) {
@@ -293,24 +203,6 @@ export default function ClientEditProfilePage() {
 
         setPhoneSubmitting(true);
         try {
-            if (token === 'universal-client-token') {
-                if (demoOtpCode && cleanOtp !== demoOtpCode) {
-                    toast.error("Código incorrecto. Verifica el código enviado.");
-                    setPhoneSubmitting(false);
-                    return;
-                }
-                const formattedPhone = newPhone.trim();
-                const updatedProfile = { ...formData, telefono: formattedPhone };
-                setFormData(updatedProfile);
-                setInitialData(updatedProfile);
-                localStorage.setItem('universal_client_profile', JSON.stringify(updatedProfile));
-                setPhoneModalOpen(false);
-                toast.success("¡Número de celular actualizado!", {
-                    description: "Tus puntos, pedidos y direcciones se conservan intactos."
-                });
-                return;
-            }
-
             const res = await axios.post(
                 `${API_BASE}/client/change-phone/verify`,
                 { nuevo_telefono: newPhone, otp: cleanOtp },
@@ -543,13 +435,6 @@ export default function ClientEditProfilePage() {
                         </form>
                     ) : (
                         <form onSubmit={handleVerifyPhoneChangeOtp} className="space-y-4 mt-2">
-                            {demoOtpCode && (
-                                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between">
-                                    <span>Código de verificación (modo prueba):</span>
-                                    <span className="font-black text-sm tracking-widest">{demoOtpCode}</span>
-                                </div>
-                            )}
-
                             <div className="space-y-2">
                                 <Label className="font-bold text-gray-700">Código de 6 dígitos</Label>
                                 <Input

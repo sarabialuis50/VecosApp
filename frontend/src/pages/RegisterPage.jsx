@@ -121,7 +121,7 @@ export default function RegisterPage() {
               <div className="absolute inset-0 bg-[#4ADE80]/20 rounded-full blur-2xl animate-pulse" />
               <img
                 src="/logos/logo.png"
-                alt="Menu.IA Logo"
+                alt="Veco's Logo"
                 className="w-full h-full object-contain relative z-10 drop-shadow-2xl"
               />
             </motion.div>
@@ -155,7 +155,7 @@ export default function RegisterPage() {
         >
           <Link to="/" className="flex items-center gap-2 mb-8">
             <div className="w-10 h-10 rounded-xl bg-transparent flex items-center justify-center overflow-hidden">
-              <img src="/logos/logo-icon-white.png" alt="Menu.IA" className="w-full h-full object-cover" />
+              <img src="/logos/logo-icon-white.png" alt="Veco's" className="w-full h-full object-cover" />
             </div>
             <span className="font-heading font-black text-xl tracking-tighter">
               <span className="text-[#22C55E]">Menu</span>
@@ -191,7 +191,7 @@ export default function RegisterPage() {
               <Label htmlFor="slug">URL del menú</Label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">
-                  menuia.co/
+                  {typeof window !== 'undefined' ? window.location.host : 'vecosapp-1.onrender.com'}/
                 </span>
                 <Input
                   id="slug"

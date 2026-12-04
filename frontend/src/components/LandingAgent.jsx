@@ -28,7 +28,7 @@ function loadLocalPaymentCard(method) {
     let datos = {};
     let phone = '3017810256';
     try {
-        const raw = localStorage.getItem('fogon_mesa_datos_pago');
+        const raw = localStorage.getItem('vecos_datos_pago');
         if (raw) datos = JSON.parse(raw);
         const bizRaw = localStorage.getItem('vecos_business_config');
         if (bizRaw) {
@@ -53,7 +53,7 @@ function loadLocalPaymentCard(method) {
     };
 }
 
-function getFogonExpertResponse(rawText) {
+function getVecoExpertResponse(rawText) {
     const q = (rawText || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
     if (q.includes('recomen') || q.includes('especial') || q.includes('mejor') || q.includes('sugier') || q.includes('antoj') || q.includes('hoy')) {
@@ -379,11 +379,11 @@ export default function LandingAgent({ hidden = false }) {
             const response = await axios.post(endpoint, formData);
             const replyText = response.data?.reply && !response.data.reply.includes('mucha demanda')
                 ? response.data.reply
-                : getFogonExpertResponse('recomendado hoy');
+                : getVecoExpertResponse('recomendado hoy');
             const newMsg = { role: 'model', content: replyText, id: Date.now() };
             setHistory(prev => [...prev, newMsg]);
         } catch (error) {
-            const fallbackReply = getFogonExpertResponse('recomendado hoy');
+            const fallbackReply = getVecoExpertResponse('recomendado hoy');
             const newMsg = { role: 'model', content: fallbackReply, id: Date.now() };
             setHistory(prev => [...prev, newMsg]);
         } finally {
@@ -462,13 +462,13 @@ export default function LandingAgent({ hidden = false }) {
 
             const apiReply = response.data?.reply || '';
             // If backend falls back to generic high-demand message (no live API key in local env), use local Veco's Restaurante expert knowledge
-            const finalReply = (!apiReply || apiReply.includes('mucha demanda') || apiReply.includes('Menu.IA'))
-                ? getFogonExpertResponse(cleanMsg)
+            const finalReply = (!apiReply || apiReply.includes('mucha demanda') || apiReply.includes("Veco's"))
+                ? getVecoExpertResponse(cleanMsg)
                 : apiReply;
 
             setHistory(prev => [...prev, { role: 'model', content: finalReply, id: Date.now() }]);
         } catch (error) {
-            const fallbackReply = getFogonExpertResponse(cleanMsg);
+            const fallbackReply = getVecoExpertResponse(cleanMsg);
             setHistory(prev => [...prev, { role: 'model', content: fallbackReply, id: Date.now() }]);
         } finally {
             setIsLoading(false);

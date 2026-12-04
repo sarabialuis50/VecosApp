@@ -1,7 +1,10 @@
 import json
 import logging
+import os
 
 logger = logging.getLogger(__name__)
+
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 
 # --- CONFIGURACIÓN DE IDS DE TWILIO ---
 # REEMPLAZA estos valores con los 'Content SID' que te asigne Twilio (ej: HXxxxxxxxx...)
@@ -43,7 +46,7 @@ def get_template_data(template_key, **kwargs):
             "4": sanitize_val(kwargs.get("cliente_telefono", "N/A"), 30),
             "5": sanitize_val(kwargs.get("direccion_entrega", "Ver en mapa"), 300),
             "6": sanitize_val(kwargs.get("order_id_corto", "N/A"), 30),
-            "7": sanitize_val(kwargs.get("link_seguimiento", "https://menuia.co"), 150)
+            "7": sanitize_val(kwargs.get("link_seguimiento", fr"{FRONTEND_URL}"), 150)
         }
     
     elif template_key == "seguimiento_cliente":
@@ -56,7 +59,7 @@ def get_template_data(template_key, **kwargs):
             "4": sanitize_val(kwargs.get("repartidor_telefono", "N/A"), 30),
             "5": sanitize_val(kwargs.get("direccion_entrega", "Ver en mapa"), 300),
             "6": sanitize_val(kwargs.get("order_id_corto", "N/A"), 30),
-            "7": sanitize_val(kwargs.get("link_seguimiento", "https://menuia.co"), 150)
+            "7": sanitize_val(kwargs.get("link_seguimiento", fr"{FRONTEND_URL}"), 150)
         }
 
     elif template_key == "resumen_pedido":
@@ -100,7 +103,7 @@ def get_template_data(template_key, **kwargs):
             "16": sanitize_val(kwargs.get("costo_envio", "$0"), 30),
             "17": sanitize_val(kwargs.get("total", "$0"), 30),
             "18": sanitize_val(kwargs.get("fecha", ""), 100),
-            "19": sanitize_val(kwargs.get("link_seguimiento", "https://menuia.co"), 250),
+            "19": sanitize_val(kwargs.get("link_seguimiento", fr"{FRONTEND_URL}"), 250),
         }
 
     elif template_key == "fidelidad":
@@ -128,7 +131,7 @@ def get_template_data(template_key, **kwargs):
             "1": kwargs.get("cliente_nombre", "Cliente"),
             "2": kwargs.get("negocio_nombre", "Nuestro Negocio"),
             "3": kwargs.get("mensaje_personalizado", ""),
-            "4": kwargs.get("link", "https://menuia.co")
+            "4": kwargs.get("link", fr"{FRONTEND_URL}")
         }
 
     elif template_key == "codigo_verificacion":
@@ -136,7 +139,7 @@ def get_template_data(template_key, **kwargs):
         # Variable names in Content SID HX42003eb243fd020dbeaa9d9b983e7ea4
         variables = {
             "1": kwargs.get("otp_code", ""),
-            "2": kwargs.get("negocio_nombre", "Menu.IA")
+            "2": kwargs.get("negocio_nombre", "Veco's")
         }
 
     return sid, variables

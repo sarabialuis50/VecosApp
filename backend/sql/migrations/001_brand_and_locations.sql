@@ -1,5 +1,5 @@
 -- 001_brand_and_locations.sql
--- Dominio: Estructura Multi-Sede y Marca Global
+-- Dominio: Estructura Sede única y Marca Global
 
 -- 1. Crear la tabla de Marca Global (Brand)
 CREATE TABLE IF NOT EXISTS public.brands (
@@ -18,7 +18,7 @@ ALTER TABLE public.negocios
 ADD COLUMN IF NOT EXISTS brand_id UUID REFERENCES public.brands(id);
 
 -- Opcional: Insertar la marca inicial y asignar todos los negocios existentes a ella
--- INSERT INTO public.brands (nombre, slug) VALUES ('Menu.IA Burger', 'menuia-burger') ON CONFLICT DO NOTHING;
+-- INSERT INTO public.brands (nombre, slug) VALUES ('Veco''s', 'vecos') ON CONFLICT DO NOTHING;
 -- UPDATE public.negocios SET brand_id = (SELECT id FROM public.brands LIMIT 1) WHERE brand_id IS NULL;
 
 -- 3. Modularizar WhatsApp Configs fuera de la tabla sedes/negocios
