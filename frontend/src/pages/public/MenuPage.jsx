@@ -922,7 +922,14 @@ export default function MenuPage() {
                 ]);
                 if (!alive) return;
                 if (Array.isArray(productsRes.data) && productsRes.data.length > 0) {
-                    setMenuProducts(repairProductImages(productsRes.data));
+                    const LEGACY_CATS = new Set(['ejecutivos del día', 'cazuelas & olla', 'parrilla & bowls', 'bebidas & postres']);
+                    const vecosServerProducts = productsRes.data.filter((p) => {
+                        const cat = String(p?.categoria || p?.category || '').trim().toLowerCase();
+                        return cat && !LEGACY_CATS.has(cat);
+                    });
+                    if (vecosServerProducts.length > 0) {
+                        setMenuProducts(repairProductImages(vecosServerProducts));
+                    }
                 }
                 if (Array.isArray(ingredientsRes.data)) {
                     setMenuIngredients(ingredientsRes.data);
@@ -974,7 +981,7 @@ export default function MenuPage() {
         // Si el usuario escribe una búsqueda activa, buscamos en toda la carta
         if (cleanQuery !== '') return true;
 
-        return activeCategory === 'Todas' || p.categoria === activeCategory;
+        return activeCategory === 'Todas' || normalizeSearchText(p.categoria) === normalizeSearchText(activeCategory);
     });
 
     const destacados = currentMenuProducts.filter(p => p.destacado);

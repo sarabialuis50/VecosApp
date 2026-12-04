@@ -237,22 +237,44 @@ export default function ClientProfilePage() {
 
     async function fetchProfile() {
         if (!token) return;
-        setLoading(true);
+
+        // Hidratación instantánea desde caché local para evitar esperar el cold start de Render
+        let hydratedFromCache = false;
+        try {
+            const cachedUser = JSON.parse(localStorage.getItem('vecos_client_profile') || 'null');
+            if (cachedUser && cachedUser.telefono) {
+                setUser(cachedUser);
+                hydratedFromCache = true;
+                setLoading(false);
+            }
+            const cachedOrders = JSON.parse(localStorage.getItem('vecos_client_orders_cache') || 'null');
+            if (Array.isArray(cachedOrders)) setOrders(cachedOrders);
+            const cachedAddrs = JSON.parse(localStorage.getItem('vecos_client_addresses') || 'null');
+            if (Array.isArray(cachedAddrs)) setAddresses(cachedAddrs);
+            const cachedLoyalty = JSON.parse(localStorage.getItem('vecos_client_loyalty_cache') || 'null');
+            if (cachedLoyalty && typeof cachedLoyalty === 'object') setLoyalty(cachedLoyalty);
+        } catch {}
+
+        if (!hydratedFromCache) setLoading(true);
+
         try {
             const api = axios.create({
                 baseURL: API_BASE,
+                timeout: 15000,
                 headers: { Authorization: `Bearer ${token}` }
             });
             const profileRes = await api.get('/client/me');
             const currentUser = profileRes.data;
             setUser(currentUser);
+            setLoading(false);
+            try { localStorage.setItem('vecos_client_profile', JSON.stringify(currentUser)); } catch {}
 
             // Initialize security state from user data
             if (currentUser.recovery_method) setRecoveryMethod(currentUser.recovery_method);
             if (currentUser.pin_hint) setPinHint(currentUser.pin_hint);
             if (currentUser.security_question) setSecurityQuestion(currentUser.security_question);
 
-            // Load other data in parallel
+            // Load other data in parallel sin bloquear la vista principal
             const [ordersRes, addrRes, favRes, pointsRes] = await Promise.allSettled([
                 api.get('/client/orders'),
                 api.get('/client/addresses'),
@@ -260,10 +282,19 @@ export default function ClientProfilePage() {
                 api.get(`/loyalty/${slug}/points/${currentUser.telefono}`)
             ]);
 
-            if (ordersRes.status === 'fulfilled') setOrders(ordersRes.value.data);
-            if (addrRes.status === 'fulfilled') setAddresses(addrRes.value.data);
+            if (ordersRes.status === 'fulfilled') {
+                setOrders(ordersRes.value.data);
+                try { localStorage.setItem('vecos_client_orders_cache', JSON.stringify(ordersRes.value.data)); } catch {}
+            }
+            if (addrRes.status === 'fulfilled') {
+                setAddresses(addrRes.value.data);
+                try { localStorage.setItem('vecos_client_addresses', JSON.stringify(addrRes.value.data)); } catch {}
+            }
             if (favRes.status === 'fulfilled') setFavorites(favRes.value.data || []);
-            if (pointsRes.status === 'fulfilled') setLoyalty(pointsRes.value.data);
+            if (pointsRes.status === 'fulfilled') {
+                setLoyalty(pointsRes.value.data);
+                try { localStorage.setItem('vecos_client_loyalty_cache', JSON.stringify(pointsRes.value.data)); } catch {}
+            }
         } catch (error) {
             console.error("Error fetching profile:", error);
             if (error.response?.status === 401) {
