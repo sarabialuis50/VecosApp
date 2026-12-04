@@ -18,6 +18,7 @@ import asyncio
 import uuid
 from pathlib import Path
 import secrets
+import hmac
 import requests
 
 # Force deploy trigger
@@ -5836,31 +5837,57 @@ async def login_client_pin(data: PINLogin, request: Request):
     # Standard search: last 10 digits (most common for local numbers)
     search_phone = phone_digits[-10:] if len(phone_digits) >= 10 else phone_digits
     
+    # Cuentas de prueba explícitas: permiten entrar en producción sin WhatsApp.
+    test_phones = {
+        "".join(filter(str.isdigit, item))
+        for item in (os.environ.get("TEST_CLIENT_PHONES") or "").split(",")
+        if item.strip()
+    }
+    test_pin = (os.environ.get("TEST_CLIENT_PIN") or "").strip()
+    is_test_login = bool(test_pin) and phone_digits in test_phones and hmac.compare_digest(
+        str(data.pin), test_pin
+    )
+
     # Search for client - try exact match or matching the last 10 digits
     # Supabase doesn't easily support 'ends_with', so we'll fetch by exact or use a broad search
     client_res = supabase.table('clientes').select('*').or_(f"telefono.eq.{phone_digits},telefono.ilike.%{search_phone}").execute()
-    
+
     if not client_res.data:
-        # Never auto-create accounts from an unauthenticated PIN login.
-        # First-time users must verify their phone through the OTP flow.
-        raise HTTPException(
-            status_code=401,
-            detail="Credenciales inválidas. Verifica tu número con el código de WhatsApp.",
-        )
+        if is_test_login:
+            main_business = get_main_business()
+            create_res = supabase.table('clientes').insert({
+                "negocio_id": main_business.get('id') if main_business else None,
+                "telefono": phone_digits,
+                "nombre": "Cliente de prueba",
+                "pin_hash": hash_password(test_pin),
+            }).execute()
+            if not create_res.data:
+                raise HTTPException(status_code=500, detail="Error al crear cliente de prueba")
+            client_data = create_res.data[0]
+        else:
+            # Never auto-create accounts from an unauthenticated PIN login.
+            # First-time users must verify their phone through the OTP flow.
+            raise HTTPException(
+                status_code=401,
+                detail="Credenciales inválidas. Verifica tu número con el código de WhatsApp.",
+            )
     else:
         # If multiple found, pick the one that matches better or the first one
         client_data = client_res.data[0]
-        
-    # La tabla real guarda el PIN en pin_hash.
-    hashed_pin = client_data.get('pin_hash') or client_data.get('password_hash') or client_data.get('pin')
-    
-    if not hashed_pin:
-        raise HTTPException(
-            status_code=403,
-            detail="Aún no has configurado un PIN. Inicia sesión con el código de verificación de WhatsApp.",
-        )
-    if not verify_password(data.pin, hashed_pin):
-        raise HTTPException(status_code=401, detail="Credenciales inválidas")
+
+    if is_test_login:
+        logger.warning(f"TEST_CLIENT login usado para {phone_digits}")
+    else:
+        # La tabla real guarda el PIN en pin_hash.
+        hashed_pin = client_data.get('pin_hash') or client_data.get('password_hash') or client_data.get('pin')
+
+        if not hashed_pin:
+            raise HTTPException(
+                status_code=403,
+                detail="Aún no has configurado un PIN. Inicia sesión con el código de verificación de WhatsApp.",
+            )
+        if not verify_password(data.pin, hashed_pin):
+            raise HTTPException(status_code=401, detail="Credenciales inválidas")
 
     # Generate Token
     access_token_expires = timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)

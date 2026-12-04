@@ -65,6 +65,18 @@ whatsapp-bridge/         Puente local de WhatsApp por QR
 | `WHATSAPP_BRIDGE_TOKEN` | backend + bridge | Autentica el puente de WhatsApp. |
 | `MP_WEBHOOK_SECRET` | backend | Valida la firma del webhook de MercadoPago. |
 
+## Login de cliente sin WhatsApp (modo prueba)
+
+Para probar la app sin conectar Meta/Twilio, define en el backend:
+
+```env
+TEST_CLIENT_PHONES=3001234567,3109876543
+TEST_CLIENT_PIN=1234
+```
+
+Esos números podrán entrar en `/mi-cuenta` con **celular + PIN**, incluso en producción.
+Es un acceso temporal de prueba: elimínalo cuando configures WhatsApp/Twilio.
+
 ## Seguridad
 
 - No subas archivos `.env` ni claves al repositorio.
