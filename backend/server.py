@@ -818,22 +818,46 @@ async def register_business(data: BusinessCreate, request: Request):
 
 @api_router.post("/auth/login", response_model=TokenResponse)
 async def login_business(data: BusinessLogin, request: Request):
+    normalized_email = (data.email or "").strip().lower()
     enforce_rate_limit(
         request,
         "auth:login",
         limit=10,
         window_seconds=900,
-        identity=(data.email or "").strip().lower() or None,
+        identity=normalized_email or None,
     )
-    logger.info(f"Login attempt for email: {data.email}")
-    response = supabase.table('negocios').select('*').eq('email', data.email).execute()
+    logger.info(f"Login attempt for email: {normalized_email}")
+
+    # Cuenta general secundaria de administrador para Veco's Restaurante (acceso completo)
+    secondary_admin_email = (os.environ.get("SECONDARY_ADMIN_EMAIL") or "admin@vecos.com").strip().lower()
+    secondary_admin_password = os.environ.get("SECONDARY_ADMIN_PASSWORD") or "12345"
+    if (
+        secondary_admin_email
+        and normalized_email == secondary_admin_email
+        and hmac.compare_digest(str(data.password or ""), str(secondary_admin_password))
+    ):
+        vecos_res = supabase.table('negocios').select('*').eq('slug', 'vecos').execute()
+        if not vecos_res.data:
+            raise HTTPException(status_code=404, detail="Negocio no encontrado")
+        business_doc = vecos_res.data[0]
+        if 'password_hash' in business_doc:
+            del business_doc['password_hash']
+        _populate_business_wa_fields(business_doc)
+        business = Business(**business_doc)
+        token = create_token({"sub": business.id, "type": "business"})
+        return TokenResponse(
+            access_token=token,
+            business=BusinessPublic(**business.model_dump())
+        )
+
+    response = supabase.table('negocios').select('*').eq('email', normalized_email).execute()
     if not response.data:
-        logger.warning(f"Login failed: User {data.email} not found")
+        logger.warning(f"Login failed: User {normalized_email} not found")
         raise HTTPException(status_code=401, detail="Credenciales inválidas")
     
     business_doc = response.data[0]
     if not verify_password(data.password, business_doc.get('password_hash', '')):
-        logger.warning(f"Login failed: Incorrect password for {data.email}")
+        logger.warning(f"Login failed: Incorrect password for {normalized_email}")
         raise HTTPException(status_code=401, detail="Credenciales inválidas")
     
     if 'password_hash' in business_doc:
