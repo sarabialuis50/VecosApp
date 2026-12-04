@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -16,6 +16,8 @@ import {
   Ticket,
   ShieldCheck,
   LogIn,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   Dialog,
@@ -37,6 +39,91 @@ import {
   generateCouponCode,
   pickWeightedSegment,
 } from '@/utils/wheelDefaults';
+
+// Generador de efectos de sonido de ruleta con Web Audio API (sin archivos externos)
+const getWheelAudioCtx = (ctxRef) => {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!ctxRef.current || ctxRef.current.state === 'closed') {
+    ctxRef.current = new AudioCtx();
+  }
+  if (ctxRef.current.state === 'suspended') {
+    ctxRef.current.resume().catch(() => {});
+  }
+  return ctxRef.current;
+};
+
+const scheduleWheelSpinTicks = (ctx, totalDeltaDeg, sliceAngleDeg, durationSec = 4.35) => {
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const totalTicks = Math.max(16, Math.round(totalDeltaDeg / Math.max(20, sliceAngleDeg)));
+    for (let i = 1; i <= totalTicks; i++) {
+      const p = i / totalTicks;
+      // Curva inversa de desaceleración ease-out para sincronizar cada golpe de clavija
+      const t = 1 - Math.pow(1 - p, 1 / 3.2);
+      const tickTime = now + t * durationSec;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const baseFreq = 1050 + (1 - p) * 280;
+      osc.frequency.setValueAtTime(baseFreq, tickTime);
+      osc.frequency.exponentialRampToValueAtTime(340, tickTime + 0.022);
+
+      const peakVol = 0.14 + p * 0.06;
+      gain.gain.setValueAtTime(0.0001, tickTime);
+      gain.gain.linearRampToValueAtTime(peakVol, tickTime + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, tickTime + 0.026);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(tickTime);
+      osc.stop(tickTime + 0.03);
+    }
+  } catch {}
+};
+
+const playWheelResultSound = (ctx, segmentType) => {
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const playTone = (freq, startOffset, dur, vol = 0.16, type = 'sine') => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.0001, now + startOffset);
+      gain.gain.linearRampToValueAtTime(vol, now + startOffset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.02);
+    };
+
+    if (segmentType === 'nada') {
+      // Tono suave descendente para "Inténtalo mañana"
+      playTone(392.0, 0.0, 0.22, 0.14, 'triangle'); // G4
+      playTone(311.13, 0.18, 0.35, 0.12, 'triangle'); // Eb4
+    } else if (segmentType === 'reintento') {
+      // Sonido alegre de "Un intento más"
+      playTone(392.0, 0.0, 0.14, 0.14, 'triangle'); // G4
+      playTone(493.88, 0.1, 0.14, 0.14, 'triangle'); // B4
+      playTone(587.33, 0.2, 0.16, 0.15, 'triangle'); // D5
+      playTone(783.99, 0.3, 0.35, 0.16, 'sine');     // G5
+    } else {
+      // Fanfarria de premio ganado (acorde mayor ascendente)
+      playTone(523.25, 0.0, 0.16, 0.16, 'triangle');  // C5
+      playTone(659.25, 0.09, 0.16, 0.16, 'triangle'); // E5
+      playTone(783.99, 0.18, 0.18, 0.17, 'triangle'); // G5
+      playTone(1046.5, 0.27, 0.55, 0.2, 'sine');      // C6
+      playTone(659.25, 0.27, 0.5, 0.09, 'sine');      // E5 armonía
+      playTone(783.99, 0.27, 0.5, 0.09, 'sine');      // G5 armonía
+    }
+  } catch {}
+};
 
 const polarToCartesian = (cx, cy, r, angleInDegrees) => {
   const angleInRadians = ((angleInDegrees - 90) * Math.PI) / 180.0;
@@ -94,6 +181,8 @@ export default function RuletaPremiosModal({
   userPhone = null,
 }) {
   const navigate = useNavigate();
+  const audioCtxRef = useRef(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [wheelConfig, setWheelConfig] = useState(() => configOverride || loadWheelConfigLocal());
   const [phone, setPhone] = useState('');
   const [identified, setIdentified] = useState(previewMode);
@@ -289,6 +378,12 @@ export default function RuletaPremiosModal({
     setPendingDeliveryRecord(null);
     setRotation(nextRotation);
 
+    // Reproducir sonido realista de ruleta girando sincronizado con la desaceleración
+    if (soundEnabled) {
+      const ctx = getWheelAudioCtx(audioCtxRef);
+      scheduleWheelSpinTicks(ctx, nextRotation - rotation, sliceAngle, 4.35);
+    }
+
     const couponCode = generateCouponCode(segment);
     const expiresAt = new Date(Date.now() + (cfg.vigencia_horas || 48) * 3600 * 1000).toISOString();
 
@@ -315,6 +410,12 @@ export default function RuletaPremiosModal({
     // Wait for wheel spin animation (4.4s) to finish before revealing prize
     setTimeout(() => {
       setIsSpinning(false);
+
+      // Sonido final al caer en la casilla (fanfarria de premio, reintento o tono suave)
+      if (soundEnabled) {
+        const ctx = getWheelAudioCtx(audioCtxRef);
+        playWheelResultSound(ctx, segment.tipo);
+      }
 
       // Caso especial: Domicilio Gratis -> preguntar si lo acepta o si está en mesa (otra oportunidad)
       if (segment.tipo === 'domicilio_gratis') {
@@ -432,6 +533,15 @@ export default function RuletaPremiosModal({
       <DialogContent className="w-[94vw] sm:max-w-md md:max-w-lg rounded-[2rem] p-0 overflow-hidden border-none bg-gradient-to-b from-[#0F172A] via-[#131F35] to-[#0F172A] text-white max-h-[92dvh] overflow-y-auto">
         {/* Top Glowing Banner */}
         <div className="relative px-4 pt-4 pb-1.5 sm:px-6 sm:pt-6 sm:pb-3 text-center">
+          <button
+            type="button"
+            onClick={() => setSoundEnabled((prev) => !prev)}
+            title={soundEnabled ? 'Silenciar sonido' : 'Activar sonido'}
+            aria-label={soundEnabled ? 'Silenciar sonido' : 'Activar sonido'}
+            className="absolute left-4 top-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition-colors"
+          >
+            {soundEnabled ? <Volume2 className="w-4 h-4 text-[#4ADE80]" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+          </button>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[9px] sm:text-[10px] font-black uppercase tracking-widest mb-1 sm:mb-2">
             <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             {previewMode ? 'Modo Vista Previa (Admin)' : `${businessName} • Premios Diarios`}
