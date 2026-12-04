@@ -29,10 +29,21 @@ const state = {
   messagesSent: 0,
 };
 
+function parseCookies(req) {
+  const raw = String(req.headers.cookie || '');
+  const cookies = {};
+  for (const part of raw.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name) cookies[name] = decodeURIComponent(rest.join('='));
+  }
+  return cookies;
+}
+
 function isAuthorized(req) {
   if (!BRIDGE_TOKEN) return true;
   const header = String(req.headers['x-bridge-token'] || '').trim();
   if (header === BRIDGE_TOKEN) return true;
+  if (parseCookies(req).bridge_token === BRIDGE_TOKEN) return true;
   try {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     return url.searchParams.get('token') === BRIDGE_TOKEN;
@@ -300,6 +311,19 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(401, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'unauthorized' }));
     return;
+  }
+
+  if (BRIDGE_TOKEN) {
+    try {
+      const currentUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      if (currentUrl.searchParams.get('token') === BRIDGE_TOKEN) {
+        const secure = String(req.headers['x-forwarded-proto'] || '').includes('https');
+        res.setHeader(
+          'Set-Cookie',
+          `bridge_token=${encodeURIComponent(BRIDGE_TOKEN)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${secure ? '; Secure' : ''}`
+        );
+      }
+    } catch {}
   }
 
   if (req.url.startsWith('/status')) {
