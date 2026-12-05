@@ -29,7 +29,7 @@ DEFAULT_WHEEL_CONFIG_BACKEND = {
         {"id": 2, "label": "Regalo sorpresa", "emoji": "🎉", "tipo": "regalo", "valor": 0, "probabilidad": 10, "limite_diario": 10, "color": "#10B981", "textColor": "#FFFFFF", "costo_aprox": "Bajo", "costo_unitario": 3000},
         {"id": 3, "label": "Inténtalo mañana", "emoji": "🥴", "tipo": "nada", "valor": 0, "probabilidad": 20, "limite_diario": 999, "color": "#64748B", "textColor": "#FFFFFF", "costo_aprox": "Sin costo", "costo_unitario": 0},
         {"id": 4, "label": "10% descuento", "emoji": "🏷️", "tipo": "descuento", "valor": 10, "probabilidad": 15, "limite_diario": 30, "color": "#3B82F6", "textColor": "#FFFFFF", "costo_aprox": "Variable", "costo_unitario": 0},
-        {"id": 5, "label": "Domicilio Gratis", "emoji": "🛵", "tipo": "domicilio_gratis", "valor": 0, "probabilidad": 10, "limite_diario": 20, "color": "#14B8A6", "textColor": "#FFFFFF", "costo_aprox": "Bajo-medio", "costo_unitario": 0},
+        {"id": 5, "label": "Bebida del día gratis", "emoji": "🥤", "tipo": "producto", "valor": 0, "probabilidad": 10, "limite_diario": 20, "color": "#14B8A6", "textColor": "#FFFFFF", "costo_aprox": "Bajo-medio", "costo_unitario": 3000},
         {"id": 6, "label": "15% descuento", "emoji": "🔥", "tipo": "descuento", "valor": 15, "probabilidad": 10, "limite_diario": 15, "color": "#8B5CF6", "textColor": "#FFFFFF", "costo_aprox": "Variable", "costo_unitario": 0},
         {"id": 7, "label": "Un intento más", "emoji": "🔄", "tipo": "reintento", "valor": 0, "probabilidad": 15, "limite_diario": 999, "color": "#EAB308", "textColor": "#FFFFFF", "costo_aprox": "Sin costo", "costo_unitario": 0},
     ],

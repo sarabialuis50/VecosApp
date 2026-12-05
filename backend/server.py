@@ -3932,7 +3932,11 @@ async def spin_wheel(
         "premio_emoji": chosen_seg.get("emoji", "🎁"),
         "premio_tipo": chosen_seg.get("tipo"),
         "premio_valor": chosen_seg.get("valor", 0),
-        "regalo_detalle": data.get("regalo_sorpresa_detalle") or cfg.get("regalo_sorpresa_detalle", ""),
+        "regalo_detalle": (
+            data.get("regalo_sorpresa_detalle") or cfg.get("regalo_sorpresa_detalle", "")
+        ) if chosen_seg.get("tipo") == "regalo" else (
+            chosen_seg.get("label") if chosen_seg.get("tipo") == "producto" else ""
+        ),
         "codigo_cupon": coupon,
         "modo": "reintento" if chosen_seg.get("tipo") == "reintento" else ("puntos" if use_points else "gratis"),
         "puntos_usados": 0 if chosen_seg.get("tipo") in ("reintento", "domicilio_gratis") else (cost_points if use_points else 0),

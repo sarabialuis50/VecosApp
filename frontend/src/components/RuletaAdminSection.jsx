@@ -354,7 +354,7 @@ export default function RuletaAdminSection({ slug, api, businessName = "Veco's R
                 Estructura de los 7 Segmentos y Probabilidades
               </h3>
               <p className="text-[11px] text-gray-500">
-                Premios absolutos: +5 Puntos, Regalo sorpresa, Inténtalo mañana, 10% y 15% descuento, Domicilio Gratis y Un intento más.
+                Premios absolutos: +5 Puntos, Regalo sorpresa, Inténtalo mañana, 10% y 15% descuento, Bebida del día gratis y Un intento más.
               </p>
             </div>
             <Badge

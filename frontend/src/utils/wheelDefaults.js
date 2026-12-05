@@ -1,6 +1,6 @@
 // Default configuration & helpers for the Temu-style Rewards Wheel (Ruleta de Recompensas)
 
-export const WHEEL_CONFIG_VERSION = 'vecos_wheel_v4';
+export const WHEEL_CONFIG_VERSION = 'vecos_wheel_v5';
 
 export const DEFAULT_WHEEL_SEGMENTS = [
   {
@@ -57,16 +57,16 @@ export const DEFAULT_WHEEL_SEGMENTS = [
   },
   {
     id: 5,
-    label: 'Domicilio Gratis',
-    emoji: '🛵',
-    tipo: 'domicilio_gratis',
+    label: 'Bebida del día gratis',
+    emoji: '🥤',
+    tipo: 'producto',
     valor: 0,
     probabilidad: 10,
     limite_diario: 20,
     color: '#14B8A6',
     textColor: '#FFFFFF',
     costo_aprox: 'Bajo-medio',
-    costo_unitario: 0,
+    costo_unitario: 3000,
   },
   {
     id: 6,

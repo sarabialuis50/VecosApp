@@ -963,7 +963,7 @@ export default function RuletaPremiosModal({
                     </div>
                   ) : winResult.codigo_cupon ? (
                     <div className="space-y-2">
-                      {winResult.premio_tipo === 'regalo' && winResult.regalo_detalle && (
+                      {['regalo', 'producto'].includes(winResult.premio_tipo) && winResult.regalo_detalle && (
                         <p className="text-xs font-bold text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-xl px-3 py-1.5">
                           🎁 Regalo asignado: {winResult.regalo_detalle}
                         </p>
