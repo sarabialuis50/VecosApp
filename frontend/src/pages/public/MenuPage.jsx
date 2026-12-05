@@ -1530,16 +1530,16 @@ export default function MenuPage() {
         >
             {/* Top Header */}
             <header className="sticky top-0 z-50 bg-[#181615]/95 backdrop-blur-md border-b border-white/10 shadow-sm">
-                <div className="px-4 md:px-10 py-3 max-w-[1200px] mx-auto w-full flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-4">
-                        <button onClick={() => navigate('/')} className="p-2 hover:bg-slate-800 rounded-full transition-colors text-white">
+                <div className="px-3 sm:px-4 md:px-10 py-3 max-w-[1200px] mx-auto w-full flex items-center justify-between gap-2 sm:gap-4">
+                    <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
+                        <button onClick={() => navigate('/')} className="p-2 hover:bg-slate-800 rounded-full transition-colors text-white shrink-0">
                             <ArrowLeft className="w-6 h-6" />
                         </button>
-                        <div className="flex items-center gap-3 group">
-                            <div className="size-10 rounded-xl overflow-hidden bg-slate-800 border border-slate-700 shrink-0">
+                        <div className="flex items-center gap-2 sm:gap-3 min-w-0 group">
+                            <div className="size-9 sm:size-10 rounded-xl overflow-hidden bg-slate-800 border border-slate-700 shrink-0">
                                 <img src={businessLogo} alt="Logo" className="w-full h-full object-cover" />
                             </div>
-                            <h2 className="text-lg md:text-xl font-black tracking-tighter text-white truncate max-w-[100px] sm:max-w-[200px]">
+                            <h2 className="text-sm sm:text-lg md:text-xl font-black tracking-tighter text-white truncate">
                                 {BUSINESS_INFO.nombre}
                             </h2>
                         </div>
