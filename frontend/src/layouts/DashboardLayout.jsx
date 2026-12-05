@@ -41,10 +41,10 @@ const navItems = [
 
 const mobileBottomNavItems = [
   { path: '/cocina', icon: ChefHat, label: 'Cocina' },
-  { path: '/fidelidad', icon: Gift, label: 'Fidelidad' },
+  { path: '/mesas', icon: TableProperties, label: 'Mesa' },
   { path: '/pedidos', icon: ClipboardList, label: 'Pedidos' },
   { path: '/empleados', icon: Users, label: 'Empleados' },
-  { path: '/mesas', icon: TableProperties, label: 'Mesas' },
+  { path: '/perfil', icon: User, label: 'Perfil' },
 ];
 
 export const DashboardLayout = ({ children }) => {
