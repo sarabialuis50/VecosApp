@@ -192,13 +192,18 @@ export default function FidelidadHistoryPage() {
                                                     </span>
                                                 </td>
                                                 <td className="px-8 py-5">
-                                                    <span className="text-[#22C55E] font-black text-sm">+{t.puntos} pts</span>
+                                                    <span className={`font-black text-sm ${Number(t.puntos) < 0 ? 'text-rose-500' : 'text-[#22C55E]'}`}>
+                                                        {Number(t.puntos) > 0 ? '+' : ''}{t.puntos} pts
+                                                    </span>
+                                                    {t.descripcion && (
+                                                        <p className="text-[10px] text-gray-400 font-medium mt-0.5 max-w-[260px] truncate">{t.descripcion}</p>
+                                                    )}
                                                 </td>
                                                 <td className="px-8 py-5 text-gray-400 font-bold text-xs italic">
                                                     {t.fecha}
                                                 </td>
                                                 <td className="px-8 py-5 text-right">
-                                                    <Badge variant="outline" className="text-[8px] font-black uppercase tracking-widest border-green-100 text-[#22C55E]">
+                                                    <Badge variant="outline" className={`text-[8px] font-black uppercase tracking-widest ${t.estado === 'Canjeado' ? 'border-rose-100 text-rose-500' : 'border-green-100 text-[#22C55E]'}`}>
                                                         {t.estado}
                                                     </Badge>
                                                 </td>

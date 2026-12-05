@@ -38,7 +38,6 @@ import {
   saveWheelHistoryLocal,
   getTodayDateStr,
   generateCouponCode,
-  pickWeightedSegment,
 } from '@/utils/wheelDefaults';
 
 const RAW_API =
@@ -262,6 +261,7 @@ export default function RuletaPremiosModal({
       if (userPhone && String(userPhone).replace(/\D/g, '').length >= 7) {
         setPhone(String(userPhone));
         refreshLocalCustomerStatus(userPhone, cfg);
+        refreshBackendPoints(userPhone);
         setIdentified(true);
         setCheckingAuth(false);
         return;
@@ -283,6 +283,7 @@ export default function RuletaPremiosModal({
         if (fetchedPhone && fetchedPhone.replace(/\D/g, '').length >= 7) {
           setPhone(fetchedPhone);
           refreshLocalCustomerStatus(fetchedPhone, cfg);
+          refreshBackendPoints(fetchedPhone);
           setIdentified(true);
         } else {
           setPhone('');
@@ -330,6 +331,9 @@ export default function RuletaPremiosModal({
     const userToday = history.filter((h) => h.telefono === cleanPhone && h.fecha_dia === today);
     const freeUsed = userToday.filter((h) => h.modo === 'gratis').length;
     const pointsUsed = userToday.filter((h) => h.modo === 'puntos').length;
+    // Cada premio "Un intento más" regala un giro gratis adicional para hoy.
+    const extraFreeSpins = userToday.filter((h) => h.modo === 'reintento').length;
+    const freeLimit = (cfg.tiros_gratis_dia ?? 1) + extraFreeSpins;
 
     // Read real customer points balance (defaults to 0 for newly registered customers)
     let pointsBalance = 0;
@@ -348,7 +352,7 @@ export default function RuletaPremiosModal({
 
     setCustomerStatus({
       puntos_disponibles: pointsBalance,
-      tiros_gratis_restantes: Math.max(0, (cfg.tiros_gratis_dia ?? 1) - freeUsed),
+      tiros_gratis_restantes: Math.max(0, freeLimit - freeUsed),
       tiros_puntos_restantes: cfg.permitir_tiro_puntos
         ? Math.max(0, (cfg.max_tiros_puntos_dia ?? 2) - pointsUsed)
         : 0,
@@ -358,12 +362,26 @@ export default function RuletaPremiosModal({
     });
   };
 
+  const refreshBackendPoints = async (rawPhone) => {
+    if (previewMode || !rawPhone) return;
+    try {
+      const clean = String(rawPhone).replace(/\D/g, '');
+      if (!clean) return;
+      const res = await axios.get(`${API_BASE}/loyalty/${slug}/points/${clean}`, { timeout: 6000 });
+      const pts = Number(res.data?.puntos_disponibles || 0);
+      setCustomerStatus((prev) => ({ ...prev, puntos_disponibles: pts }));
+      try {
+        localStorage.setItem(`vecos_pts_${clean}`, String(pts));
+      } catch {}
+    } catch {}
+  };
+
   const handleGoToAccount = () => {
     onOpenChange(false);
     navigate(`/${slug}/mi-cuenta`);
   };
 
-  const handleSpin = (usePoints = false) => {
+  const handleSpin = async (usePoints = false) => {
     if (isSpinning) return;
 
     const cfg = wheelConfig || DEFAULT_WHEEL_CONFIG;
@@ -392,16 +410,91 @@ export default function RuletaPremiosModal({
       }
     }
 
+    setIsSpinning(true);
+
     const history = loadWheelHistoryLocal();
     const today = getTodayDateStr();
-    const todayAll = history.filter((h) => h.fecha_dia === today);
     const lastSpin = history.find((h) => h.telefono === cleanPhone && h.fecha_dia === today);
     const excludeTypes = rejectedDeliveryThisSession ? ['domicilio_gratis'] : [];
     // Si el giro anterior fue "Un intento más", el siguiente no puede repetirlo.
     if (lastSpin?.premio_tipo === 'reintento') {
       excludeTypes.push('reintento');
     }
-    const { segment, index } = pickWeightedSegment(segments, todayAll, excludeTypes);
+
+    const clientToken = (() => {
+      try {
+        return localStorage.getItem('client_token');
+      } catch {
+        return null;
+      }
+    })();
+
+    if (!previewMode && !clientToken) {
+      toast.error('Inicia sesión para girar la ruleta.');
+      setIsSpinning(false);
+      return;
+    }
+
+    // El backend decide el premio, valida topes diarios y mueve los puntos reales.
+    let spinResponse;
+    try {
+      const res = await axios.post(
+        `${API_BASE}/loyalty/${slug}/wheel/spin`,
+        {
+          usar_puntos: usePoints,
+          preview: previewMode,
+          excluir_tipos: excludeTypes,
+          regalo_sorpresa_detalle: cfg.regalo_sorpresa_detalle,
+        },
+        {
+          headers: clientToken ? { Authorization: `Bearer ${clientToken}` } : {},
+          timeout: 15000,
+        }
+      );
+      spinResponse = res.data;
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'No se pudo girar la ruleta.');
+      setIsSpinning(false);
+      return;
+    }
+
+    const index = Number(spinResponse.segmento_index ?? 0);
+    const segment = segments[index] || {
+      id: spinResponse.segmento_id,
+      label: spinResponse.premio_label,
+      emoji: spinResponse.premio_emoji,
+      tipo: spinResponse.premio_tipo,
+      valor: spinResponse.premio_valor,
+    };
+
+    if (!previewMode) {
+      const rawPoints = spinResponse.puntos_actuales;
+      const serverPoints = rawPoints === null || rawPoints === undefined ? null : Number(rawPoints);
+      setCustomerStatus((prev) => ({
+        ...prev,
+        puntos_disponibles: Number.isFinite(serverPoints) ? serverPoints : prev.puntos_disponibles,
+        tiros_gratis_restantes: Number(spinResponse.tiros_gratis_restantes ?? prev.tiros_gratis_restantes),
+        tiros_puntos_restantes: Number(spinResponse.tiros_puntos_restantes ?? prev.tiros_puntos_restantes),
+      }));
+      try {
+        if (Number.isFinite(serverPoints)) {
+          localStorage.setItem(`vecos_pts_${cleanPhone}`, String(serverPoints));
+        }
+      } catch {}
+    }
+
+    const syncServerSpinCounts = () => {
+      if (previewMode) return;
+      setCustomerStatus((prev) => ({
+        ...prev,
+        tiros_gratis_restantes: Number(
+          spinResponse.tiros_gratis_restantes ?? prev.tiros_gratis_restantes
+        ),
+        tiros_puntos_restantes: Number(
+          spinResponse.tiros_puntos_restantes ?? prev.tiros_puntos_restantes
+        ),
+      }));
+    };
 
     // Calculate target rotation angle so pointer at 12 o'clock lands inside winning slice
     const sliceAngle = 360 / segments.length; // 45 deg for 8 slices
@@ -423,27 +516,33 @@ export default function RuletaPremiosModal({
       scheduleWheelSpinTicks(ctx, nextRotation - rotation, sliceAngle, 4.35);
     }
 
-    const couponCode = generateCouponCode(segment);
-    const expiresAt = new Date(Date.now() + (cfg.vigencia_horas || 48) * 3600 * 1000).toISOString();
-
     const record = {
-      id: `spin-${Date.now()}`,
+      ...spinResponse,
+      id: spinResponse.id || `spin-${Date.now()}`,
       telefono: cleanPhone,
-      cliente_nombre: previewMode ? 'Vista Previa' : `Cliente ${cleanPhone.slice(-4)}`,
-      segmento_id: segment.id,
+      cliente_nombre: previewMode
+        ? 'Vista Previa'
+        : (spinResponse.cliente_nombre || `Cliente ${cleanPhone.slice(-4)}`),
       segmento_index: index,
-      premio_label: segment.label,
-      premio_emoji: segment.emoji,
-      premio_tipo: segment.tipo,
-      premio_valor: segment.valor,
-      regalo_detalle: segment.tipo === 'regalo' ? (cfg.regalo_sorpresa_detalle || 'Regalo sorpresa de Veco\'s') : '',
-      codigo_cupon: couponCode,
-      modo: usePoints ? 'puntos' : 'gratis',
-      puntos_usados: usePoints ? costPoints : 0,
-      compra_minima: ['puntos', 'nada', 'reintento'].includes(segment.tipo) ? 0 : (cfg.compra_minima_cupon || 0),
-      expira_en: expiresAt,
-      fecha_dia: today,
-      created_at: new Date().toISOString(),
+      premio_label: spinResponse.premio_label || segment.label,
+      premio_emoji: spinResponse.premio_emoji || segment.emoji,
+      premio_tipo: spinResponse.premio_tipo || segment.tipo,
+      premio_valor: spinResponse.premio_valor ?? segment.valor,
+      regalo_detalle:
+        spinResponse.regalo_detalle ||
+        (segment.tipo === 'regalo' ? (cfg.regalo_sorpresa_detalle || "Regalo sorpresa de Veco's") : ''),
+      codigo_cupon: previewMode ? null : (spinResponse.codigo_cupon || generateCouponCode(segment)),
+      modo: spinResponse.modo || (usePoints ? 'puntos' : 'gratis'),
+      puntos_usados: Number(spinResponse.puntos_usados || 0),
+      puntos_pendientes: Number(spinResponse.puntos_pendientes || 0),
+      compra_minima:
+        spinResponse.compra_minima ??
+        (['puntos', 'nada', 'reintento'].includes(segment.tipo) ? 0 : (cfg.compra_minima_cupon || 0)),
+      expira_en:
+        spinResponse.expira_en ||
+        new Date(Date.now() + (cfg.vigencia_horas || 48) * 3600 * 1000).toISOString(),
+      fecha_dia: spinResponse.fecha_dia || today,
+      created_at: spinResponse.created_at || new Date().toISOString(),
     };
 
     // Wait for wheel spin animation (4.4s) to finish before revealing prize
@@ -458,6 +557,13 @@ export default function RuletaPremiosModal({
 
       // Caso especial: Domicilio Gratis -> preguntar si lo acepta o si está en mesa (otra oportunidad)
       if (segment.tipo === 'domicilio_gratis') {
+        if (!previewMode) {
+          // El giro ya quedó consumido en backend; se guarda para mantener topes sincronizados.
+          saveWheelHistoryLocal([record, ...history]);
+          refreshLocalCustomerStatus(cleanPhone, cfg);
+          syncServerSpinCounts();
+          if (onSpinComplete) onSpinComplete(record);
+        }
         setPendingDeliveryRecord({ record, usePoints, costPoints, cleanPhone, cfg });
         setWinResult(record);
         return;
@@ -470,7 +576,10 @@ export default function RuletaPremiosModal({
         if (!previewMode) {
           // Se guarda con modo "reintento" para que el próximo giro sepa excluirlo.
           saveWheelHistoryLocal([reintentoRecord, ...history]);
+          // El premio concede un giro extra aunque el gratis diario ya esté usado.
           refreshLocalCustomerStatus(cleanPhone, cfg);
+          syncServerSpinCounts();
+          refreshBackendPoints(cleanPhone);
           if (onSpinComplete) onSpinComplete(reintentoRecord);
         }
         toast.success('🔄 ¡Ganaste un intento más! Puedes girar de nuevo gratis.');
@@ -480,33 +589,11 @@ export default function RuletaPremiosModal({
       setWinResult(record);
 
       if (!previewMode) {
-        let nextPoints = customerStatus.puntos_disponibles;
-        if (usePoints) nextPoints = Math.max(0, nextPoints - costPoints);
-        if (segment.tipo === 'puntos') nextPoints += Number(segment.valor || 5);
-
-        try {
-          localStorage.setItem(`vecos_pts_${cleanPhone}`, String(nextPoints));
-          // Sincronizar puntos reales con vecos_customers si existe
-          const custRaw = localStorage.getItem('vecos_customers');
-          if (custRaw) {
-            const custs = JSON.parse(custRaw);
-            const idx = custs.findIndex((c) => String(c.telefono || c.phone || '').replace(/\D/g, '') === cleanPhone);
-            if (idx >= 0) {
-              custs[idx].puntos = nextPoints;
-              custs[idx].points = nextPoints;
-              custs[idx].puntos_disponibles = nextPoints;
-              if (segment.tipo === 'puntos') {
-                custs[idx].puntos_totales = Number(custs[idx].puntos_totales || 0) + Number(segment.valor || 5);
-              }
-              localStorage.setItem('vecos_customers', JSON.stringify(custs));
-              window.dispatchEvent(new CustomEvent('vecos-data-updated', { detail: { key: 'vecos_customers' } }));
-            }
-          }
-        } catch {}
-
         const updatedHistory = [record, ...history];
         saveWheelHistoryLocal(updatedHistory);
         refreshLocalCustomerStatus(cleanPhone, cfg);
+        syncServerSpinCounts();
+        refreshBackendPoints(cleanPhone);
         if (onSpinComplete) onSpinComplete(record);
       }
 
@@ -523,19 +610,41 @@ export default function RuletaPremiosModal({
     }, 4500);
   };
 
-  const handleAcceptDeliveryPrize = () => {
+  const handleAcceptDeliveryPrize = async () => {
     if (!pendingDeliveryRecord) return;
-    const { record, usePoints, costPoints, cleanPhone, cfg } = pendingDeliveryRecord;
-    if (!previewMode) {
-      let nextPoints = customerStatus.puntos_disponibles;
-      if (usePoints) nextPoints = Math.max(0, nextPoints - costPoints);
+    const { record, cleanPhone, cfg } = pendingDeliveryRecord;
+    const pendingPoints = Number(record.puntos_pendientes || 0);
+    const chargedRecord = { ...record, puntos_pendientes: 0 };
+
+    if (!previewMode && pendingPoints > 0) {
+      const clientToken = (() => {
+        try {
+          return localStorage.getItem('client_token');
+        } catch {
+          return null;
+        }
+      })();
       try {
-        localStorage.setItem(`vecos_pts_${cleanPhone}`, String(nextPoints));
-      } catch {}
-      const updatedHistory = [record, ...loadWheelHistoryLocal()];
+        await axios.post(
+          `${API_BASE}/loyalty/${slug}/wheel/spend-points`,
+          { puntos: pendingPoints, descripcion: 'Giro de ruleta (Domicilio Gratis)' },
+          { headers: { Authorization: `Bearer ${clientToken}` }, timeout: 10000 }
+        );
+        chargedRecord.puntos_usados = pendingPoints;
+      } catch (error) {
+        toast.error(error.response?.data?.detail || 'No se pudieron descontar los puntos.');
+        return;
+      }
+    }
+
+    if (!previewMode) {
+      const updatedHistory = loadWheelHistoryLocal().map((item) =>
+        item.id === record.id ? chargedRecord : item
+      );
       saveWheelHistoryLocal(updatedHistory);
       refreshLocalCustomerStatus(cleanPhone, cfg);
-      if (onSpinComplete) onSpinComplete(record);
+      refreshBackendPoints(cleanPhone);
+      if (onSpinComplete) onSpinComplete(chargedRecord);
     }
     setPendingDeliveryRecord(null);
     toast.success('🛵 ¡Domicilio Gratis activado! Usa tu cupón en el checkout.');
@@ -550,6 +659,15 @@ export default function RuletaPremiosModal({
   };
 
   const handleRejectDeliveryPrize = () => {
+    if (!previewMode && pendingDeliveryRecord?.record) {
+      const { record, cleanPhone, cfg } = pendingDeliveryRecord;
+      const cleared = { ...record, puntos_pendientes: 0 };
+      const updatedHistory = loadWheelHistoryLocal().map((item) =>
+        item.id === record.id ? cleared : item
+      );
+      saveWheelHistoryLocal(updatedHistory);
+      refreshLocalCustomerStatus(cleanPhone, cfg);
+    }
     setRejectedDeliveryThisSession(true);
     setPendingDeliveryRecord(null);
     setWinResult(null);

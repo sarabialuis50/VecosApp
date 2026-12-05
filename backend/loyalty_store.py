@@ -4,7 +4,8 @@ Estado compartido de la Ruleta de Recompensas.
 Vive en un módulo propio para que tanto server.py (endpoints) como el agente de IA
 (whatsapp_agent.py) lean la misma configuración e historial sin importaciones circulares.
 
-Nota: el almacenamiento es en memoria (igual que antes); se reinicia al reiniciar el backend.
+Nota: la configuración se persiste en fidelizacion_config.wheel_config y los
+giros en ruleta_giros. Los stores en memoria son caché/fallback.
 """
 from typing import Any, Dict, List
 

@@ -491,6 +491,7 @@ class LoyaltyConfigBase(BaseModel):
     nivel_bronce_min: int = 0  # Puntos mínimos para nivel Bronce
     nivel_plata_min: int = 300  # Puntos mínimos para nivel Plata
     nivel_oro_min: int = 1000  # Puntos mínimos para nivel Oro
+    puntos_bienvenida: int = 0  # Puntos de bienvenida al registrarse
 
 
 class LoyaltyConfigCreate(LoyaltyConfigBase):
@@ -506,6 +507,7 @@ class LoyaltyConfigUpdate(BaseModel):
     nivel_bronce_min: Optional[int] = None
     nivel_plata_min: Optional[int] = None
     nivel_oro_min: Optional[int] = None
+    puntos_bienvenida: Optional[int] = None
 
 
 class LoyaltyConfig(LoyaltyConfigBase):

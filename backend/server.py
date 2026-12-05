@@ -101,6 +101,13 @@ ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 30 # 30 days
 ACCESS_TOKEN_EXPIRE_HOURS = 24 * 30
 
+# Zona horaria del negocio (Colombia, UTC-5, sin horario de verano).
+BUSINESS_TZ = timezone(timedelta(hours=-5))
+
+
+def business_today_str() -> str:
+    return datetime.now(BUSINESS_TZ).strftime("%Y-%m-%d")
+
 SUPPORT_EMAIL = (os.environ.get("SUPPORT_EMAIL") or "").strip()
 
 
@@ -621,6 +628,17 @@ async def get_current_client(credentials: HTTPAuthorizationCredentials = Depends
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail="Error interno validando sesión")
+
+
+async def get_optional_client(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(HTTPBearer(auto_error=False)),
+) -> Optional[Cliente]:
+    if not credentials:
+        return None
+    try:
+        return await get_current_client(credentials)
+    except HTTPException:
+        return None
 
 
 def serialize_datetime(obj):
@@ -3599,9 +3617,34 @@ async def update_loyalty_config(slug: str, data: LoyaltyConfigUpdate, business: 
 # El estado de la ruleta vive en loyalty_store.py para compartirlo con el agente de IA.
 from loyalty_store import _WHEEL_CONFIG_STORE, _WHEEL_HISTORY_STORE, DEFAULT_WHEEL_CONFIG_BACKEND
 
+def _load_wheel_config(slug: str) -> Dict[str, Any]:
+    stored = _WHEEL_CONFIG_STORE.get(slug)
+    if stored:
+        return stored
+
+    try:
+        biz_res = supabase.table('negocios').select('id').eq('slug', slug).execute()
+        if biz_res.data:
+            cfg_res = (
+                supabase.table('fidelizacion_config')
+                .select('wheel_config')
+                .eq('negocio_id', biz_res.data[0]['id'])
+                .execute()
+            )
+            persisted = (cfg_res.data[0].get('wheel_config') if cfg_res.data else None)
+            if isinstance(persisted, dict) and isinstance(persisted.get('segmentos'), list) and persisted['segmentos']:
+                merged = {**DEFAULT_WHEEL_CONFIG_BACKEND, **persisted}
+                _WHEEL_CONFIG_STORE[slug] = merged
+                return merged
+    except Exception as e:
+        logger.warning(f"No se pudo cargar wheel_config desde Supabase: {e}")
+
+    return DEFAULT_WHEEL_CONFIG_BACKEND
+
+
 @api_router.get("/loyalty/{slug}/wheel/config")
 async def get_wheel_config(slug: str):
-    return _WHEEL_CONFIG_STORE.get(slug, DEFAULT_WHEEL_CONFIG_BACKEND)
+    return _load_wheel_config(slug)
 
 @api_router.post("/loyalty/{slug}/wheel/config")
 async def save_wheel_config(slug: str, data: Dict[str, Any], business: Business = Depends(get_current_business)):
@@ -3609,60 +3652,157 @@ async def save_wheel_config(slug: str, data: Dict[str, Any], business: Business 
         raise HTTPException(status_code=403, detail="No autorizado")
     merged = {**DEFAULT_WHEEL_CONFIG_BACKEND, **data}
     _WHEEL_CONFIG_STORE[slug] = merged
+
+    try:
+        existing = (
+            supabase.table('fidelizacion_config')
+            .select('id')
+            .eq('negocio_id', business.id)
+            .execute()
+        )
+        if existing.data:
+            supabase.table('fidelizacion_config').update({
+                'wheel_config': merged,
+            }).eq('negocio_id', business.id).execute()
+        else:
+            supabase.table('fidelizacion_config').insert({
+                'negocio_id': business.id,
+                'wheel_config': merged,
+            }).execute()
+    except Exception as e:
+        logger.error(f"No se pudo persistir la configuración de la ruleta: {e}")
+        raise HTTPException(status_code=500, detail="Error al guardar la configuración de la ruleta")
+
     return merged
 
 @api_router.get("/loyalty/{slug}/wheel/history")
-async def get_wheel_history(slug: str, business: Business = Depends(get_current_business)):
+async def get_wheel_history(slug: str, limit: int = 100, business: Business = Depends(get_current_business)):
     if business.slug != slug:
         raise HTTPException(status_code=403, detail="No autorizado")
-    return _WHEEL_HISTORY_STORE.get(slug, [])
+    try:
+        res = (
+            supabase.table('ruleta_giros')
+            .select('*')
+            .eq('negocio_id', business.id)
+            .order('created_at', desc=True)
+            .limit(max(1, min(limit, 500)))
+            .execute()
+        )
+        rows = res.data or []
+        for row in rows:
+            row['telefono'] = row.get('cliente_telefono')
+        return rows
+    except Exception as e:
+        logger.warning(f"No se pudo leer el historial de la ruleta: {e}")
+        return _WHEEL_HISTORY_STORE.get(slug, [])
 
 @api_router.get("/loyalty/{slug}/wheel/status")
 async def get_wheel_status(slug: str, telefono: str = ""):
-    cfg = _WHEEL_CONFIG_STORE.get(slug, DEFAULT_WHEEL_CONFIG_BACKEND)
-    history = _WHEEL_HISTORY_STORE.get(slug, [])
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    cfg = _load_wheel_config(slug)
+    today = business_today_str()
     clean_phone = "".join(ch for ch in telefono if ch.isdigit())
-    user_spins = [h for h in history if h.get("telefono") == clean_phone and h.get("fecha_dia") == today]
+    last10 = clean_phone[-10:]
+    user_spins = []
+    history = []
+    puntos_disp = 0
+    biz_res = supabase.table('negocios').select('id').eq('slug', slug).execute()
+    business_id = biz_res.data[0]['id'] if biz_res.data else None
+
+    if business_id and last10:
+        try:
+            user_res = (
+                supabase.table('ruleta_giros')
+                .select('*')
+                .eq('negocio_id', business_id)
+                .eq('fecha_dia', today)
+                .ilike('cliente_telefono', f'%{last10}%')
+                .order('created_at', desc=True)
+                .execute()
+            )
+            user_spins = user_res.data or []
+            history = user_spins
+            c_res = (
+                supabase.table('clientes_puntos')
+                .select('puntos, cliente_nombre')
+                .eq('negocio_id', business_id)
+                .ilike('cliente_telefono', f'%{last10}%')
+                .limit(1)
+                .execute()
+            )
+            if c_res.data:
+                puntos_disp = int(c_res.data[0].get('puntos') or 0)
+        except Exception as e:
+            logger.warning(f"No se pudo consultar la ruleta: {e}")
+
     free_used = sum(1 for h in user_spins if h.get("modo") == "gratis")
     points_used = sum(1 for h in user_spins if h.get("modo") == "puntos")
-    puntos_disp = 0
-    if clean_phone:
-        try:
-            biz_res = supabase.table('negocios').select('id').eq('slug', slug).execute()
-            if biz_res.data:
-                c_res = supabase.table('clientes_fidelizacion').select('puntos_disponibles, nombre').eq('negocio_id', biz_res.data[0]['id']).eq('telefono', clean_phone).execute()
-                if c_res.data:
-                    puntos_disp = int(c_res.data[0].get('puntos_disponibles') or 0)
-        except Exception:
-            pass
+    extra_free = sum(1 for h in user_spins if h.get("modo") == "reintento")
+    free_limit = int(cfg.get("tiros_gratis_dia", 1)) + extra_free
     return {
         "telefono": clean_phone,
         "puntos_disponibles": puntos_disp,
-        "tiros_gratis_restantes": max(0, int(cfg.get("tiros_gratis_dia", 1)) - free_used),
+        "tiros_gratis_restantes": max(0, free_limit - free_used),
         "tiros_puntos_restantes": max(0, int(cfg.get("max_tiros_puntos_dia", 2)) - points_used) if cfg.get("permitir_tiro_puntos", True) else 0,
         "costo_tiro_puntos": int(cfg.get("costo_tiro_puntos", 30)),
         "permitir_tiro_puntos": bool(cfg.get("permitir_tiro_puntos", True)),
-        "historial_cliente": [h for h in history if h.get("telefono") == clean_phone][:10],
+        "historial_cliente": history[:10],
     }
 
 @api_router.post("/loyalty/{slug}/wheel/spin")
-async def spin_wheel(slug: str, data: Dict[str, Any]):
+async def spin_wheel(
+    slug: str,
+    data: Dict[str, Any],
+    client: Optional[Cliente] = Depends(get_optional_client),
+):
     import random as _rand
-    cfg = _WHEEL_CONFIG_STORE.get(slug, DEFAULT_WHEEL_CONFIG_BACKEND)
-    if not cfg.get("activo", True) and not data.get("preview"):
-        raise HTTPException(status_code=400, detail="La ruleta está pausada en este momento.")
-    history = _WHEEL_HISTORY_STORE.setdefault(slug, [])
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    clean_phone = "".join(ch for ch in str(data.get("telefono", "")) if ch.isdigit()) or "preview"
-    use_points = bool(data.get("usar_puntos", False))
-    is_preview = bool(data.get("preview", False))
 
-    user_today = [h for h in history if h.get("telefono") == clean_phone and h.get("fecha_dia") == today]
+    cfg = _load_wheel_config(slug)
+    is_preview = bool(data.get("preview", False))
+    if not cfg.get("activo", True) and not is_preview:
+        raise HTTPException(status_code=400, detail="La ruleta está pausada en este momento.")
+
+    biz_res = supabase.table('negocios').select('id, nombre').eq('slug', slug).execute()
+    if not biz_res.data:
+        raise HTTPException(status_code=404, detail="Negocio no encontrado")
+    business_id = biz_res.data[0]['id']
+
+    history = []
+    today = business_today_str()
+    if is_preview:
+        clean_phone = "preview"
+    else:
+        if not client:
+            raise HTTPException(status_code=401, detail="Inicia sesión para girar la ruleta.")
+        clean_phone = re.sub(r'\D', '', str(client.telefono or ""))[-10:]
+        if not clean_phone:
+            raise HTTPException(status_code=400, detail="Cliente sin teléfono válido")
+    last10 = clean_phone[-10:]
+    use_points = bool(data.get("usar_puntos", False))
+
+    try:
+        hist_res = (
+            supabase.table('ruleta_giros')
+            .select('*')
+            .eq('negocio_id', business_id)
+            .eq('fecha_dia', today)
+            .order('created_at', desc=True)
+            .execute()
+        )
+        history = hist_res.data or []
+    except Exception as e:
+        logger.warning(f"No se pudo leer el historial de la ruleta: {e}")
+        history = _WHEEL_HISTORY_STORE.get(slug, [])
+
+    for item in history:
+        if not item.get('telefono'):
+            item['telefono'] = item.get('cliente_telefono')
+
+    user_today = [h for h in history if h.get("telefono") == clean_phone]
     last_today = user_today[0] if user_today else None
     free_used = sum(1 for h in user_today if h.get("modo") == "gratis")
     points_used = sum(1 for h in user_today if h.get("modo") == "puntos")
-    free_limit = int(cfg.get("tiros_gratis_dia", 1))
+    extra_free = sum(1 for h in user_today if h.get("modo") == "reintento")
+    free_limit = int(cfg.get("tiros_gratis_dia", 1)) + extra_free
     points_limit = int(cfg.get("max_tiros_puntos_dia", 2))
     cost_points = int(cfg.get("costo_tiro_puntos", 30))
 
@@ -3675,35 +3815,49 @@ async def spin_wheel(slug: str, data: Dict[str, Any]):
             if points_used >= points_limit:
                 raise HTTPException(status_code=400, detail=f"Has alcanzado el límite de {points_limit} giros con puntos por hoy.")
 
-    # Weighted selection respecting daily caps
+    # Cliente real para cobrar/abonar puntos.
+    customer = None
+    if not is_preview and use_points:
+        cust_res = (
+            supabase.table('clientes_puntos')
+            .select('*')
+            .eq('negocio_id', business_id)
+            .ilike('cliente_telefono', f'%{last10}%')
+            .execute()
+        )
+        if not cust_res.data:
+            raise HTTPException(status_code=404, detail="Cliente no encontrado en el programa de fidelidad")
+        customer = cust_res.data[0]
+        if int(customer.get('puntos') or 0) < cost_points:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Necesitas {cost_points} puntos para girar (tienes {int(customer.get('puntos') or 0)} pts).",
+            )
+
+    # Weighted selection respecting daily caps and exclusions.
     today_all = [h for h in history if h.get("fecha_dia") == today]
     counts_today: Dict[Any, int] = {}
     for h in today_all:
         sid = h.get("segmento_id")
         counts_today[sid] = counts_today.get(sid, 0) + 1
 
+    exclude_types = set(data.get("excluir_tipos") or [])
     segments = cfg.get("segmentos") or DEFAULT_WHEEL_CONFIG_BACKEND["segmentos"]
     eligible = []
     for idx, seg in enumerate(segments):
+        if seg.get("tipo") in exclude_types:
+            continue
+        if last_today and last_today.get("premio_tipo") == "reintento" and seg.get("tipo") == "reintento":
+            continue
         used = counts_today.get(seg.get("id"), 0)
         limit = int(seg.get("limite_diario", 999))
         prob = float(seg.get("probabilidad", 0))
-        # No repetir "Un intento más" en el giro inmediatamente siguiente.
-        if (
-            last_today
-            and last_today.get("premio_tipo") == "reintento"
-            and seg.get("tipo") == "reintento"
-        ):
-            continue
         if used < limit and prob > 0:
             eligible.append((idx, seg, prob))
 
     if not eligible:
         safe_idx = next(
-            (
-                i for i, seg in enumerate(segments)
-                if seg.get("tipo") != "reintento"
-            ),
+            (i for i, seg in enumerate(segments) if seg.get("tipo") not in exclude_types and seg.get("tipo") != "reintento"),
             0,
         )
         chosen_idx, chosen_seg = safe_idx, segments[safe_idx]
@@ -3717,39 +3871,194 @@ async def spin_wheel(slug: str, data: Dict[str, Any]):
                 chosen_idx, chosen_seg = idx, seg
                 break
 
-    prefix_map = {"producto": "PREMIO", "descuento": f"DTO{chosen_seg.get('valor', 10)}", "multiplicador": "DOBLEPTS", "upgrade": "UPGRADE"}
-    coupon = None if chosen_seg.get("tipo") in ("puntos", "nada", "reintento") else f"VC-{prefix_map.get(chosen_seg.get('tipo'), 'VECO')}-{_rand.randint(1000, 9999)}"
+    # Apply points changes (unless the prize is "Un intento más", which is free).
+    if not is_preview and chosen_seg.get("tipo") != "reintento":
+        if customer is None and chosen_seg.get("tipo") == "puntos":
+            cust_res = (
+                supabase.table('clientes_puntos')
+                .select('*')
+                .eq('negocio_id', business_id)
+                .ilike('cliente_telefono', f'%{last10}%')
+                .execute()
+            )
+            if cust_res.data:
+                customer = cust_res.data[0]
+            else:
+                inserted = supabase.table('clientes_puntos').insert({
+                    'negocio_id': business_id,
+                    'cliente_telefono': last10,
+                    'cliente_nombre': data.get("nombre") or (client.nombre if client else None) or f"Cliente {last10[-4:]}",
+                    'puntos': 0,
+                }).execute()
+                customer = inserted.data[0] if inserted.data else None
+
+        # Domicilio Gratis con puntos se cobra al aceptar el premio.
+        if customer is not None and use_points and chosen_seg.get("tipo") != "domicilio_gratis":
+            new_points = max(0, int(customer.get('puntos') or 0) - cost_points)
+            supabase.table('clientes_puntos').update({'puntos': new_points}).eq('id', customer['id']).execute()
+            supabase.table('transacciones_puntos').insert({
+                'negocio_id': business_id,
+                'cliente_telefono': customer.get('cliente_telefono') or last10,
+                'tipo': 'canjeado',
+                'puntos': -cost_points,
+                'descripcion': f"Giro de ruleta ({cost_points} pts)",
+            }).execute()
+            customer['puntos'] = new_points
+
+        if customer is not None and chosen_seg.get("tipo") == "puntos":
+            prize_points = int(chosen_seg.get("valor") or 0)
+            new_points = int(customer.get('puntos') or 0) + prize_points
+            supabase.table('clientes_puntos').update({'puntos': new_points}).eq('id', customer['id']).execute()
+            supabase.table('transacciones_puntos').insert({
+                'negocio_id': business_id,
+                'cliente_telefono': customer.get('cliente_telefono') or last10,
+                'tipo': 'ganado',
+                'puntos': prize_points,
+                'descripcion': f"Premio ruleta: {chosen_seg.get('label')}",
+            }).execute()
+            customer['puntos'] = new_points
+
+    prefix_map = {"regalo": "REGALO", "producto": "REGALO", "descuento": f"DTO{chosen_seg.get('valor', 10)}", "domicilio_gratis": "ENVIO"}
+    coupon = None if is_preview or chosen_seg.get("tipo") in ("puntos", "nada", "reintento") else f"VC-{prefix_map.get(chosen_seg.get('tipo'), 'VECO')}-{_rand.randint(1000, 9999)}"
     expires_at = (datetime.now(timezone.utc) + timedelta(hours=int(cfg.get("vigencia_horas", 48)))).isoformat()
 
     record = {
         "id": f"spin-{uuid.uuid4().hex[:8]}",
         "telefono": clean_phone,
-        "cliente_nombre": data.get("nombre") or ("Vista Previa" if is_preview else f"Cliente {clean_phone[-4:]}"),
+        "cliente_nombre": data.get("nombre") or (client.nombre if client else None) or ("Vista Previa" if is_preview else f"Cliente {clean_phone[-4:]}"),
         "segmento_id": chosen_seg.get("id"),
         "segmento_index": chosen_idx,
         "premio_label": chosen_seg.get("label"),
         "premio_emoji": chosen_seg.get("emoji", "🎁"),
         "premio_tipo": chosen_seg.get("tipo"),
         "premio_valor": chosen_seg.get("valor", 0),
+        "regalo_detalle": data.get("regalo_sorpresa_detalle") or cfg.get("regalo_sorpresa_detalle", ""),
         "codigo_cupon": coupon,
         "modo": "reintento" if chosen_seg.get("tipo") == "reintento" else ("puntos" if use_points else "gratis"),
-        "puntos_usados": 0 if chosen_seg.get("tipo") == "reintento" else (cost_points if use_points else 0),
+        "puntos_usados": 0 if chosen_seg.get("tipo") in ("reintento", "domicilio_gratis") else (cost_points if use_points else 0),
+        "puntos_pendientes": cost_points if (use_points and chosen_seg.get("tipo") == "domicilio_gratis") else 0,
         "compra_minima": 0 if chosen_seg.get("tipo") in ("puntos", "nada", "reintento") else int(cfg.get("compra_minima_cupon", 20000)),
         "expira_en": expires_at,
         "fecha_dia": today,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     if not is_preview:
-        history.insert(0, record)
+        db_record = {
+            "id": record["id"],
+            "negocio_id": business_id,
+            "cliente_telefono": clean_phone,
+            "cliente_nombre": record["cliente_nombre"],
+            "segmento_id": record["segmento_id"],
+            "segmento_index": record["segmento_index"],
+            "premio_label": record["premio_label"],
+            "premio_emoji": record["premio_emoji"],
+            "premio_tipo": record["premio_tipo"],
+            "premio_valor": record["premio_valor"],
+            "regalo_detalle": record["regalo_detalle"],
+            "codigo_cupon": record["codigo_cupon"],
+            "modo": record["modo"],
+            "puntos_usados": record["puntos_usados"],
+            "puntos_pendientes": record["puntos_pendientes"],
+            "compra_minima": record["compra_minima"],
+            "expira_en": record["expira_en"],
+            "fecha_dia": record["fecha_dia"],
+            "created_at": record["created_at"],
+        }
+        try:
+            supabase.table('ruleta_giros').insert(db_record).execute()
+        except Exception as e:
+            logger.error(f"No se pudo persistir el giro de ruleta {record['id']}: {e}")
+        _WHEEL_HISTORY_STORE.setdefault(slug, []).insert(0, record)
+
+    # "Un intento más" regala un giro extra para hoy.
+    if chosen_seg.get("tipo") == "reintento":
+        free_limit += 1
 
     free_consumed = 0 if chosen_seg.get("tipo") == "reintento" or use_points else 1
     points_consumed = 0 if chosen_seg.get("tipo") == "reintento" or not use_points else 1
 
     return {
         **record,
+        "puntos_actuales": int(customer.get('puntos') or 0) if customer else None,
         "tiros_gratis_restantes": 1 if is_preview else max(0, free_limit - (free_used + free_consumed)),
         "tiros_puntos_restantes": points_limit if is_preview else (max(0, points_limit - (points_used + points_consumed)) if cfg.get("permitir_tiro_puntos", True) else 0),
     }
+
+
+class WheelPointsRequest(BaseModel):
+    puntos: int
+    descripcion: Optional[str] = None
+
+
+def _wheel_customer(client: Cliente, business_id: str):
+    last10 = re.sub(r'\D', '', str(client.telefono or ""))[-10:]
+    if not last10:
+        raise HTTPException(status_code=400, detail="Cliente sin teléfono válido")
+    response = (
+        supabase.table('clientes_puntos')
+        .select('*')
+        .eq('negocio_id', business_id)
+        .ilike('cliente_telefono', f'%{last10}%')
+        .limit(1)
+        .execute()
+    )
+    return (response.data[0] if response.data else None), last10
+
+
+@api_router.post("/loyalty/{slug}/wheel/spend-points")
+async def spend_wheel_points(
+    slug: str,
+    data: WheelPointsRequest,
+    request: Request,
+    client: Cliente = Depends(get_current_client),
+):
+    """Descuenta puntos reales por un giro de ruleta."""
+    biz_res = supabase.table('negocios').select('id').eq('slug', slug).execute()
+    if not biz_res.data:
+        raise HTTPException(status_code=404, detail="Negocio no encontrado")
+    business_id = biz_res.data[0]['id']
+
+    if int(data.puntos or 0) <= 0:
+        raise HTTPException(status_code=400, detail="Puntos inválidos")
+
+    cfg = _load_wheel_config(slug)
+    cost_points = int(cfg.get("costo_tiro_puntos", 30))
+    if int(data.puntos) != cost_points:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El costo del giro es de {cost_points} puntos.",
+        )
+
+    enforce_rate_limit(
+        request,
+        "wheel:spend-points",
+        limit=20,
+        window_seconds=600,
+        identity=client.telefono or None,
+    )
+
+    customer, last10 = _wheel_customer(client, business_id)
+    if not customer:
+        raise HTTPException(status_code=404, detail="No tienes puntos registrados todavía")
+
+    current = int(customer.get('puntos') or 0)
+    if current < int(data.puntos):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Necesitas {data.puntos} puntos (tienes {current})",
+        )
+
+    new_points = current - int(data.puntos)
+    supabase.table('clientes_puntos').update({'puntos': new_points}).eq('id', customer['id']).execute()
+    supabase.table('transacciones_puntos').insert({
+        'negocio_id': business_id,
+        'cliente_telefono': customer.get('cliente_telefono') or last10,
+        'tipo': 'canjeado',
+        'puntos': -int(data.puntos),
+        'descripcion': data.descripcion or f"Giro de ruleta ({data.puntos} pts)",
+    }).execute()
+
+    return {"puntos_restantes": new_points}
 
 
 @api_router.get("/loyalty/{slug}/points/{telefono}", response_model=CustomerPointsPublic)
@@ -3829,10 +4138,27 @@ async def get_loyalty_customers(slug: str, q: Optional[str] = None, business: Bu
         .select('*')
         .eq('negocio_id', business.id)
         .order('puntos', desc=True)
-        .limit(max(limit, 200))
+        .limit(max(limit, 1000))
         .execute()
     )
     customers = response.data or []
+
+    # Puntos históricos = saldo actual + puntos canjeados (canjear no baja de nivel).
+    redeemed_by_phone = {}
+    try:
+        tx_res = (
+            supabase.table('transacciones_puntos')
+            .select('cliente_telefono, tipo, puntos')
+            .eq('negocio_id', business.id)
+            .execute()
+        )
+        for tx in (tx_res.data or []):
+            if tx.get('tipo') != 'canjeado':
+                continue
+            phone = tx.get('cliente_telefono')
+            redeemed_by_phone[phone] = redeemed_by_phone.get(phone, 0) + abs(int(tx.get('puntos') or 0))
+    except Exception as e:
+        logger.warning(f"No se pudieron calcular los puntos históricos: {e}")
 
     if q:
         term = q.strip().lower()
@@ -3848,7 +4174,9 @@ async def get_loyalty_customers(slug: str, q: Optional[str] = None, business: Bu
             nombre=c.get('cliente_nombre'),
             puntos_actuales=int(c.get('puntos') or 0),
             puntos_disponibles=int(c.get('puntos') or 0),
-            puntos_totales=int(c.get('puntos') or 0),
+            puntos_totales=int(c.get('puntos') or 0)
+            + redeemed_by_phone.get(c.get('cliente_telefono'), 0),
+            puntos_canjeados=redeemed_by_phone.get(c.get('cliente_telefono'), 0),
             created_at=c.get('created_at'),
         )
         for c in customers[:limit]
@@ -3913,21 +4241,49 @@ async def create_loyalty_customer(slug: str, data: CustomerCreate, business: Bus
         raise HTTPException(status_code=400, detail="El cliente ya está registrado con este teléfono")
 
     try:
+        welcome_points = 0
+        try:
+            cfg_res = (
+                supabase.table('fidelizacion_config')
+                .select('activo, puntos_bienvenida')
+                .eq('negocio_id', business.id)
+                .limit(1)
+                .execute()
+            )
+            if cfg_res.data and cfg_res.data[0].get('activo'):
+                welcome_points = max(0, int(cfg_res.data[0].get('puntos_bienvenida') or 0))
+        except Exception:
+            welcome_points = 0
+
         res = supabase.table('clientes_puntos').insert({
             'negocio_id': business.id,
             'cliente_telefono': last10,
             'cliente_nombre': data.nombre,
-            'puntos': 0,
+            'puntos': welcome_points,
         }).execute()
         if not res.data:
             raise HTTPException(status_code=500, detail="Error al crear cliente")
         c = res.data[0]
+
+        if welcome_points > 0:
+            try:
+                supabase.table('transacciones_puntos').insert({
+                    'negocio_id': business.id,
+                    'cliente_telefono': c.get('cliente_telefono') or last10,
+                    'tipo': 'ganado',
+                    'puntos': welcome_points,
+                    'monto': 0,
+                    'descripcion': f"Puntos de bienvenida ({welcome_points} pts)",
+                }).execute()
+            except Exception as e:
+                logger.warning(f"No se pudo registrar la transacción de bienvenida: {e}")
+
         return CustomerPointsPublic(
             telefono=c.get('cliente_telefono') or last10,
             nombre=c.get('cliente_nombre'),
-            puntos_actuales=0,
-            puntos_disponibles=0,
-            puntos_totales=0,
+            puntos_actuales=welcome_points,
+            puntos_disponibles=welcome_points,
+            puntos_totales=welcome_points,
         )
     except HTTPException:
         raise
@@ -3988,6 +4344,7 @@ async def award_points_manual(slug: str, data: AwardPointsRequest, business: Bus
         'cliente_telefono': phone,
         'tipo': 'ganado',
         'puntos': int(data.puntos),
+        'monto': float(data.monto or 0),
         'descripcion': data.descripcion or f"Acreditación manual de {data.puntos} puntos",
     }).execute()
 
@@ -4108,15 +4465,33 @@ async def get_recent_transactions(slug: str, limit: int = 10, start_date: str = 
         query = query.limit(limit)
 
     response = query.execute()
+
+    try:
+        customers_res = (
+            supabase.table('clientes_puntos')
+            .select('cliente_telefono, cliente_nombre')
+            .eq('negocio_id', business.id)
+            .execute()
+        )
+        customer_names = {
+            c.get('cliente_telefono'): c.get('cliente_nombre')
+            for c in (customers_res.data or [])
+        }
+    except Exception:
+        customer_names = {}
+
     transactions = []
     for t in (response.data or []):
+        phone = t.get('cliente_telefono')
+        tipo = t.get('tipo') or 'ganado'
         transactions.append({
             "id": t['id'],
-            "nombre": t.get('cliente_telefono') or 'Cliente',
+            "nombre": customer_names.get(phone) or phone or 'Cliente',
             "puntos": t.get('puntos', 0),
-            "monto": 0,
+            "monto": float(t.get('monto') or 0),
+            "tipo": tipo,
             "fecha": t.get('created_at'),
-            "estado": "Completado",
+            "estado": "Canjeado" if tipo == 'canjeado' else "Completado",
             "descripcion": t.get('descripcion'),
         })
     return transactions
@@ -4146,50 +4521,81 @@ async def award_loyalty_points(negocio_id: str, telefono: str, nombre: str, tota
         .select('id')
         .eq('negocio_id', negocio_id)
         .eq('tipo', 'ganado')
-        .ilike('descripcion', f'%{pedido_id}%')
+        .eq('pedido_id', pedido_id)
         .limit(1)
         .execute()
     )
+    if not existing_tx.data:
+        # Compatibilidad con transacciones antiguas que solo guardaban el id en la descripción.
+        legacy_tx = (
+            supabase.table('transacciones_puntos')
+            .select('id')
+            .eq('negocio_id', negocio_id)
+            .eq('tipo', 'ganado')
+            .ilike('descripcion', f'%{pedido_id}%')
+            .limit(1)
+            .execute()
+        )
+        existing_tx = legacy_tx
     if existing_tx.data:
         return None
 
     last10 = re.sub(r'\D', '', str(telefono))[-10:]
-    customer_res = (
-        supabase.table('clientes_puntos')
-        .select('*')
-        .eq('negocio_id', negocio_id)
-        .ilike('cliente_telefono', f'%{last10}%')
-        .execute()
-    )
 
-    if customer_res.data:
-        customer = customer_res.data[0]
-        new_points = int(customer.get('puntos') or 0) + puntos_ganados
-        updated = supabase.table('clientes_puntos').update({
-            'puntos': new_points,
-            'cliente_nombre': nombre or customer.get('cliente_nombre'),
-        }).eq('id', customer['id']).execute()
-        customer = updated.data[0] if updated.data else customer
-        phone = customer.get('cliente_telefono') or last10
-    else:
-        inserted = supabase.table('clientes_puntos').insert({
+    # Reserva idempotente: el índice único (negocio_id, pedido_id) impide duplicados.
+    try:
+        tx_insert = supabase.table('transacciones_puntos').insert({
             'negocio_id': negocio_id,
             'cliente_telefono': last10,
-            'cliente_nombre': nombre or 'Cliente',
+            'tipo': 'ganado',
             'puntos': puntos_ganados,
+            'monto': float(total or 0),
+            'pedido_id': pedido_id,
+            'descripcion': f"Pedido {pedido_id} - ganaste {puntos_ganados} puntos por compra de ${float(total or 0):,.0f}",
         }).execute()
-        if not inserted.data:
+    except Exception as e:
+        message = str(e).lower()
+        if 'duplicate' in message or 'unique' in message or '23505' in message:
             return None
-        customer = inserted.data[0]
-        phone = last10
+        raise
 
-    supabase.table('transacciones_puntos').insert({
-        'negocio_id': negocio_id,
-        'cliente_telefono': phone,
-        'tipo': 'ganado',
-        'puntos': puntos_ganados,
-        'descripcion': f"Pedido {pedido_id} - ganaste {puntos_ganados} puntos por compra de ${float(total or 0):,.0f}",
-    }).execute()
+    tx_id = (tx_insert.data[0]['id'] if tx_insert.data else None)
+
+    try:
+        customer_res = (
+            supabase.table('clientes_puntos')
+            .select('*')
+            .eq('negocio_id', negocio_id)
+            .ilike('cliente_telefono', f'%{last10}%')
+            .execute()
+        )
+
+        if customer_res.data:
+            customer = customer_res.data[0]
+            new_points = int(customer.get('puntos') or 0) + puntos_ganados
+            updated = supabase.table('clientes_puntos').update({
+                'puntos': new_points,
+                'cliente_nombre': nombre or customer.get('cliente_nombre'),
+            }).eq('id', customer['id']).execute()
+            customer = updated.data[0] if updated.data else {**customer, 'puntos': new_points}
+        else:
+            inserted = supabase.table('clientes_puntos').insert({
+                'negocio_id': negocio_id,
+                'cliente_telefono': last10,
+                'cliente_nombre': nombre or 'Cliente',
+                'puntos': puntos_ganados,
+            }).execute()
+            if not inserted.data:
+                raise RuntimeError("No se pudo crear el cliente de fidelidad")
+            customer = inserted.data[0]
+    except Exception:
+        # Si no se pudo acreditar al cliente, se libera la reserva para reintentar.
+        if tx_id:
+            try:
+                supabase.table('transacciones_puntos').delete().eq('id', tx_id).execute()
+            except Exception:
+                pass
+        raise
 
     current_puntos = int(customer.get('puntos') or 0)
     return {
@@ -4205,6 +4611,40 @@ class CampaignRequest(BaseModel):
     segment_id: str  # 'all', 'oro', 'plata', 'bronce', 'new', 'inactive'
     message: str
 
+
+def _decorate_loyalty_customers(business_id: str, customers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Normaliza el esquema real de clientes_puntos y calcula puntos históricos."""
+    redeemed: Dict[str, int] = {}
+    try:
+        tx_res = (
+            supabase.table('transacciones_puntos')
+            .select('cliente_telefono, tipo, puntos')
+            .eq('negocio_id', business_id)
+            .execute()
+        )
+        for tx in (tx_res.data or []):
+            if tx.get('tipo') != 'canjeado':
+                continue
+            phone = tx.get('cliente_telefono')
+            redeemed[phone] = redeemed.get(phone, 0) + abs(int(tx.get('puntos') or 0))
+    except Exception as e:
+        logger.warning(f"No se pudieron calcular los canjes para clientes: {e}")
+
+    decorated = []
+    for c in customers:
+        phone = c.get('cliente_telefono')
+        current = int(c.get('puntos') or 0)
+        spent = redeemed.get(phone, 0)
+        decorated.append({
+            **c,
+            'telefono': phone,
+            'nombre': c.get('cliente_nombre') or 'Cliente',
+            'puntos_actuales': current,
+            'puntos_totales': current + spent,
+            'puntos_canjeados': spent,
+        })
+    return decorated
+
 @app.post("/api/marketing/send-campaign")
 async def send_marketing_campaign(request: CampaignRequest, background_tasks: BackgroundTasks, business: Business = Depends(get_current_business)):
     """
@@ -4214,7 +4654,7 @@ async def send_marketing_campaign(request: CampaignRequest, background_tasks: Ba
     # 1. Fetch Customers
     try:
         res = supabase.table('clientes_puntos').select('*').eq('negocio_id', business.id).execute()
-        all_customers = res.data if res.data else []
+        all_customers = _decorate_loyalty_customers(business.id, res.data or [])
     except Exception as e:
         logger.error(f"Error fetching customers for campaign: {e}")
         raise HTTPException(status_code=500, detail="Error al recuperar la base de datos de clientes.")
@@ -4222,23 +4662,41 @@ async def send_marketing_campaign(request: CampaignRequest, background_tasks: Ba
     # 2. Filter by Segment
     filtered_customers = []
     now = datetime.now(timezone.utc)
-    
+    bronze_min = 0
+    plata_min = 300
+    oro_min = 1000
+    try:
+        cfg_res = supabase.table('fidelizacion_config').select('nivel_bronce_min, nivel_plata_min, nivel_oro_min').eq('negocio_id', business.id).limit(1).execute()
+        if cfg_res.data:
+            bronze_min = int(cfg_res.data[0].get('nivel_bronce_min') or 0)
+            plata_min = int(cfg_res.data[0].get('nivel_plata_min') or 300)
+            oro_min = int(cfg_res.data[0].get('nivel_oro_min') or 1000)
+    except Exception:
+        pass
+
     if request.segment_id == 'all':
         filtered_customers = all_customers
     elif request.segment_id == 'oro':
-        filtered_customers = [c for c in all_customers if c.get('puntos_totales', 0) > 1000]
+        filtered_customers = [c for c in all_customers if c.get('puntos_totales', 0) >= oro_min]
     elif request.segment_id == 'plata':
-        filtered_customers = [c for c in all_customers if 300 <= c.get('puntos_totales', 0) <= 1000]
+        filtered_customers = [c for c in all_customers if plata_min <= c.get('puntos_totales', 0) < oro_min]
     elif request.segment_id == 'bronce':
-        filtered_customers = [c for c in all_customers if c.get('puntos_totales', 0) < 300]
+        filtered_customers = [c for c in all_customers if c.get('puntos_totales', 0) < plata_min]
     elif request.segment_id == 'new':
         # Joined in last 30 days
         thirty_days_ago = now - timedelta(days=30)
-        filtered_customers = [c for c in all_customers if datetime.fromisoformat(c.get('created_at').replace('Z', '+00:00')) > thirty_days_ago]
+        filtered_customers = [
+            c for c in all_customers
+            if c.get('created_at') and datetime.fromisoformat(c['created_at'].replace('Z', '+00:00')) > thirty_days_ago
+        ]
     elif request.segment_id == 'inactive':
         # Not updated in last 30 days
         thirty_days_ago = now - timedelta(days=30)
-        filtered_customers = [c for c in all_customers if datetime.fromisoformat(c.get('updated_at').replace('Z', '+00:00')) < thirty_days_ago]
+        filtered_customers = [
+            c for c in all_customers
+            if (c.get('updated_at') or c.get('created_at'))
+            and datetime.fromisoformat((c.get('updated_at') or c.get('created_at')).replace('Z', '+00:00')) < thirty_days_ago
+        ]
         
     count = len(filtered_customers)
     if count == 0:
@@ -4287,10 +4745,13 @@ async def process_campaign_execution(business: Business, customers: List[Dict], 
         msg = msg.replace("[Saldo]", str(customer.get('puntos_actuales', 0)))
         msg = msg.replace("[Negocio]", business.nombre)
         
-        # El envío real se realiza por el puente de WhatsApp.
-        # For now, we simulate and log
-        await asyncio.sleep(0.5) # Simulate slight delay between messages
-        logger.info(f"Simulación WhatsApp - Para: {customer.get('telefono')} - Mensaje: {msg[:50]}...")
+        phone = customer.get('telefono')
+        if phone:
+            try:
+                await send_whatsapp_message(phone, msg)
+            except Exception as e:
+                logger.warning(f"No se pudo enviar campaña a {phone}: {e}")
+        await asyncio.sleep(0.5) # Pequeña pausa para no saturar el puente
 
     logger.info(f"Campaña finalizada para {business.nombre}")
 
@@ -4302,7 +4763,17 @@ async def get_audience_counts(business: Business = Depends(get_current_business)
     """
     try:
         res = supabase.table('clientes_puntos').select('*').eq('negocio_id', business.id).execute()
-        customers = res.data if res.data else []
+        customers = _decorate_loyalty_customers(business.id, res.data or [])
+
+        bronze_min, plata_min, oro_min = 0, 300, 1000
+        try:
+            cfg_res = supabase.table('fidelizacion_config').select('nivel_bronce_min, nivel_plata_min, nivel_oro_min').eq('negocio_id', business.id).limit(1).execute()
+            if cfg_res.data:
+                bronze_min = int(cfg_res.data[0].get('nivel_bronce_min') or 0)
+                plata_min = int(cfg_res.data[0].get('nivel_plata_min') or 300)
+                oro_min = int(cfg_res.data[0].get('nivel_oro_min') or 1000)
+        except Exception:
+            pass
         
         # Birthday today logic (Assuming format YYYY-MM-DD)
         # Using simple string match for MM-DD
@@ -4326,9 +4797,9 @@ async def get_audience_counts(business: Business = Depends(get_current_business)
 
         return {
             "all": len(customers),
-            "oro": len([c for c in customers if (c.get('puntos_totales') or 0) > 1000]),
-            "plata": len([c for c in customers if 300 <= (c.get('puntos_totales') or 0) <= 1000]),
-            "bronce": len([c for c in customers if (c.get('puntos_totales') or 0) < 300]),
+            "oro": len([c for c in customers if (c.get('puntos_totales') or 0) >= oro_min]),
+            "plata": len([c for c in customers if plata_min <= (c.get('puntos_totales') or 0) < oro_min]),
+            "bronce": len([c for c in customers if (c.get('puntos_totales') or 0) < plata_min]),
             "new": len([c for c in customers if c.get('created_at') and (datetime.now(timezone.utc) - datetime.fromisoformat(c.get('created_at').replace('Z', '+00:00'))).days <= 30]),
             "inactive": len([c for c in customers if (c.get('updated_at') or c.get('created_at')) and (datetime.now(timezone.utc) - datetime.fromisoformat((c.get('updated_at') or c.get('created_at')).replace('Z', '+00:00'))).days > 30]),
             "birthdays": len(birthdays_today)
@@ -4497,8 +4968,8 @@ def _get_loyalty_insights_context(negocio_id: str, slug: str) -> Dict[str, Any]:
         plata_min = int(cfg.get('nivel_plata_min') or 300)
         oro_min = int(cfg.get('nivel_oro_min') or 1000)
 
-        clients_res = supabase.table('clientes_puntos').select('puntos_actuales, puntos_totales').eq('negocio_id', negocio_id).execute()
-        clients = clients_res.data or []
+        clients_res = supabase.table('clientes_puntos').select('*').eq('negocio_id', negocio_id).execute()
+        clients = _decorate_loyalty_customers(negocio_id, clients_res.data or [])
         niveles = {"BRONCE": 0, "PLATA": 0, "ORO": 0}
         total_pts_disp = 0
         for c in clients:
@@ -4511,7 +4982,7 @@ def _get_loyalty_insights_context(negocio_id: str, slug: str) -> Dict[str, Any]:
             elif tot >= bronce_min:
                 niveles["BRONCE"] += 1
 
-        wheel_cfg = _WHEEL_CONFIG_STORE.get(slug, DEFAULT_WHEEL_CONFIG_BACKEND)
+        wheel_cfg = _load_wheel_config(slug)
         wheel_hist = _WHEEL_HISTORY_STORE.get(slug, [])
         return {
             "clientes_fidelizados": len(clients),
@@ -6054,13 +6525,13 @@ async def verify_change_phone_otp(data: ChangePhoneVerify, request: Request, cli
         except Exception as e:
             logger.warning(f"Could not migrate pedidos phone from {old_phone} to {new_phone}: {e}")
         try:
-            supabase.table('clientes_fidelizacion').update({'telefono': new_phone}).eq('telefono', old_phone).execute()
+            supabase.table('clientes_puntos').update({'cliente_telefono': new_phone}).eq('cliente_telefono', old_phone).execute()
         except Exception as e:
-            logger.warning(f"Could not migrate clientes_fidelizacion phone from {old_phone} to {new_phone}: {e}")
+            logger.warning(f"Could not migrate clientes_puntos phone from {old_phone} to {new_phone}: {e}")
         try:
-            supabase.table('puntos_clientes').update({'telefono': new_phone}).eq('telefono', old_phone).execute()
+            supabase.table('transacciones_puntos').update({'cliente_telefono': new_phone}).eq('cliente_telefono', old_phone).execute()
         except Exception as e:
-            logger.warning(f"Could not migrate puntos_clientes phone from {old_phone} to {new_phone}: {e}")
+            logger.warning(f"Could not migrate transacciones_puntos phone from {old_phone} to {new_phone}: {e}")
 
     # Issue fresh JWT token with the new phone number
     access_token_expires = timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)

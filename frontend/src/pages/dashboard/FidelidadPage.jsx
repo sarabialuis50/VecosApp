@@ -48,9 +48,7 @@ export default function FidelidadPage() {
   const [purchaseAmount, setPurchaseAmount] = useState(0);
   const [manualPoints, setManualPoints] = useState(0);
   const [awarding, setAwarding] = useState(false);
-  const [recentCredits, setRecentCredits] = useState([
-    { id: '1', nombre: 'Cliente Ejemplo', puntos: 20, fecha: 'Hace 5 minutos', estado: 'Completado' }
-  ]);
+  const [recentCredits, setRecentCredits] = useState([]);
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
@@ -136,10 +134,12 @@ export default function FidelidadPage() {
       setCustomers(customersRes.data || []);
 
       if (transactionsRes.data) {
-        const formatted = transactionsRes.data.map(t => ({
-          ...t,
-          fecha: new Date(t.fecha || t.created_at || Date.now()).toLocaleString('es-CO')
-        }));
+        const formatted = transactionsRes.data
+          .filter(t => (t.tipo || 'ganado') === 'ganado')
+          .map(t => ({
+            ...t,
+            fecha: new Date(t.fecha || t.created_at || Date.now()).toLocaleString('es-CO')
+          }));
         setRecentCredits(formatted);
       }
     } catch (error) {
@@ -172,7 +172,8 @@ export default function FidelidadPage() {
       localStorage.setItem('vecos_loyalty_tiers', JSON.stringify(tierConfig));
       const payload = { ...config, ...tierConfig };
       setConfig(payload);
-      await api().post(`/loyalty/${slug}/config`, payload).catch(() => {});
+      const res = await api().post(`/loyalty/${slug}/config`, payload);
+      setOriginalConfig(res.data || payload);
       toast.success('¡Rangos de niveles guardados correctamente!');
     } catch (error) {
       toast.error('Error al guardar los rangos de niveles');
@@ -253,7 +254,7 @@ export default function FidelidadPage() {
     if (!searchQuery) return;
     setSearching(true);
     try {
-      const res = await api().get(`/loyalty/${slug}/customers?q=${searchQuery}`);
+      const res = await api().get(`/loyalty/${slug}/customers?q=${encodeURIComponent(searchQuery)}`);
       setSearchResults(res.data);
       if (res.data.length === 0) {
         toast.info('No se encontraron clientes');

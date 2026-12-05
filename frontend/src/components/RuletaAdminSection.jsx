@@ -101,11 +101,11 @@ export default function RuletaAdminSection({ slug, api, businessName = "Veco's R
 
     setSaving(true);
     try {
+      await api().post(`/loyalty/${slug}/wheel/config`, wheelConfig);
       saveWheelConfigLocal(wheelConfig);
-      await api().post(`/loyalty/${slug}/wheel/config`, wheelConfig).catch(() => {});
       toast.success('¡Configuración de la Ruleta guardada correctamente!');
-    } catch {
-      toast.error('Error al guardar la configuración de la ruleta');
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || 'Error al guardar la configuración de la ruleta');
     } finally {
       setSaving(false);
     }

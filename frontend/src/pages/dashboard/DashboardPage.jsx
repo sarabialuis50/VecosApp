@@ -251,20 +251,24 @@ export default function DashboardPage() {
     let isMounted = true;
     const fetchData = async () => {
       try {
-        const [analyticsRes, ordersRes, vipRes] = await Promise.all([
+        const [analyticsRes, ordersRes, vipRes, loyaltyCfgRes] = await Promise.all([
           api().get(`/business/${slug}/analytics`),
           api().get(`/orders/${slug}?limit=500`),
           api().get(`/loyalty/${slug}/customers?limit=4`),
+          api().get(`/loyalty/${slug}/config`).catch(() => ({ data: {} })),
         ]);
         if (isMounted) {
           setAnalytics(analyticsRes.data);
           setAllOrders(Array.isArray(ordersRes.data) ? ordersRes.data : []);
 
+          const oroMin = Number(loyaltyCfgRes.data?.nivel_oro_min ?? 1000);
+          const plataMin = Number(loyaltyCfgRes.data?.nivel_plata_min ?? 300);
+
           const mappedVips = (Array.isArray(vipRes.data) ? vipRes.data : []).map((c) => {
             const pts = Number(c.puntos_totales ?? c.puntos ?? c.points ?? 0);
             let level = 'Bronce';
-            if (pts >= 1000) level = 'Oro';
-            else if (pts >= 300) level = 'Plata';
+            if (pts >= oroMin) level = 'Oro';
+            else if (pts >= plataMin) level = 'Plata';
             return {
               nombre: c.nombre || c.name || 'Cliente',
               telefono: c.telefono || c.phone || '',

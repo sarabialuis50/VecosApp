@@ -59,6 +59,7 @@ export default function ClientProfilePage() {
     // Favorites State
     const [favorites, setFavorites] = useState([]);
     const [loyalty, setLoyalty] = useState(null);
+    const [loyaltyConfig, setLoyaltyConfig] = useState(null);
     const [recoveryInfo, setRecoveryInfo] = useState(null);
     const [recoveryAnswer, setRecoveryAnswer] = useState('');
     const [newPin, setNewPin] = useState('');
@@ -275,11 +276,12 @@ export default function ClientProfilePage() {
             if (currentUser.security_question) setSecurityQuestion(currentUser.security_question);
 
             // Load other data in parallel sin bloquear la vista principal
-            const [ordersRes, addrRes, favRes, pointsRes] = await Promise.allSettled([
+            const [ordersRes, addrRes, favRes, pointsRes, loyaltyCfgRes] = await Promise.allSettled([
                 api.get('/client/orders'),
                 api.get('/client/addresses'),
                 api.get('/client/favorites'),
-                api.get(`/loyalty/${slug}/points/${currentUser.telefono}`)
+                api.get(`/loyalty/${slug}/points/${currentUser.telefono}`),
+                axios.get(`${API_BASE}/loyalty/${slug}/config`, { timeout: 10000 })
             ]);
 
             if (ordersRes.status === 'fulfilled') {
@@ -294,6 +296,9 @@ export default function ClientProfilePage() {
             if (pointsRes.status === 'fulfilled') {
                 setLoyalty(pointsRes.value.data);
                 try { localStorage.setItem('vecos_client_loyalty_cache', JSON.stringify(pointsRes.value.data)); } catch {}
+            }
+            if (loyaltyCfgRes.status === 'fulfilled') {
+                setLoyaltyConfig(loyaltyCfgRes.value.data || null);
             }
         } catch (error) {
             console.error("Error fetching profile:", error);
@@ -1027,7 +1032,14 @@ export default function ClientProfilePage() {
     // Cálculos del perfil con datos reales
     const primaryAddress = addresses.find(a => a.es_principal) || addresses[0] || null;
     const puntosCount = Number(loyalty?.puntos_actuales ?? loyalty?.puntos ?? user?.puntos ?? 0);
-    const nivel = puntosCount >= 300 ? 'Cliente Diamante' : puntosCount >= 150 ? 'Cliente Oro' : puntosCount >= 50 ? 'Cliente Plata' : 'Cliente Bronce';
+    const puntosAcumulados = Number(loyalty?.puntos_totales ?? loyalty?.puntos_actuales ?? user?.puntos ?? 0);
+    const nivelOro = Number(loyaltyConfig?.nivel_oro_min ?? 1000);
+    const nivelPlata = Number(loyaltyConfig?.nivel_plata_min ?? 300);
+    const nivel = puntosAcumulados >= nivelOro
+      ? 'Cliente Oro'
+      : puntosAcumulados >= nivelPlata
+        ? 'Cliente Plata'
+        : 'Cliente Bronce';
 
     const visibleOrders = orders.filter(o => !hiddenOrderIds.includes(o.id));
     const inProcessOrdersCount = visibleOrders.filter(o => ['pendiente', 'aceptado', 'preparando', 'nuevo'].includes(o.estado?.toLowerCase())).length;
